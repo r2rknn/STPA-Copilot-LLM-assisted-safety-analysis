@@ -44,6 +44,8 @@ The intended workflow is shown below along with application snippet.
 
 ![Application UI](/Figures/Application_Snippet.PNG)
 
+![New control structure diagram](/Figures/new%20control%20structure%20diagram.png)
+
 ## Manual authoring
 
 Use **Create project manually** to save a report without calling the LLM. Enter the control structure in the editor beside the system description. Its syntax is one entity per line followed by optional connections:
