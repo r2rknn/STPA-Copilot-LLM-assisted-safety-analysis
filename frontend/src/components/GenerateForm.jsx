@@ -1,89 +1,17 @@
-const formatList = (value) =>
-  Array.isArray(value)
-    ? value.filter(Boolean).join("; ")
-    : value || "";
-
-const formatSection = (heading, items, fields) => {
-  if (!Array.isArray(items) || items.length === 0) return "";
-
-  const lines = items.flatMap((item) => {
-    if (!item || typeof item !== "object") return [];
-    const name = item.name || "Unnamed item";
-    const details = fields.flatMap(([key, label]) => {
-      const value = formatList(item[key]);
-      return value ? [`  ${label}: ${value}`] : [];
-    });
-    return [`- ${name}`, ...details];
-  });
-
-  return lines.length ? `## ${heading}\n${lines.join("\n")}` : "";
-};
-
-export const formatExtractedSystemDescription = (extraction) => {
-  if (typeof extraction === "string") return extraction;
-  if (!extraction || typeof extraction !== "object") return "";
-
-  const sections = [
-    extraction.brief_explanation || extraction.system_description || "",
-    formatSection("Controllers", extraction.controllers, [
-      ["id", "Controller ID"],
-      ["responsibility", "Responsibility"],
-    ]),
-    formatSection("Controlled processes", extraction.controlled_processes, [
-      ["id", "Controlled Process ID"],
-      ["source_controller_id", "Source Controller ID"],
-      ["description", "Description"],
-    ]),
-    formatSection("Control actions", extraction.control_actions, [
-      ["id", "Control Action ID"],
-      ["source_controller", "Source controller"],
-      ["target_type", "Target type"],
-      ["target_id", "Target ID"],
-      ["target", "Target"],
-      ["intended_effect", "Intended effect"],
-      ["applicable_states", "Applicable states"],
-      ["required_when", "Required when"],
-      ["prohibited_when", "Prohibited when"],
-      ["permitted_or_harmless_when", "Permitted or harmless when"],
-    ]),
-    formatSection("Feedback", extraction.feedback, [
-      ["id", "Feedback ID"],
-      ["source_type", "Source type"],
-      ["source_id", "Source ID"],
-      ["target_controller", "Target controller"],
-      ["purpose", "Purpose"],
-      ["observable_form", "Observable form"],
-    ]),
-    formatSection("System states", extraction.system_states, [
-      ["description", "Description"],
-      ["controller_authority", "Controller authority"],
-      ["permitted_actions", "Permitted actions"],
-      ["prohibited_actions", "Prohibited actions"],
-      ["entry_condition", "Entry condition"],
-      ["exit_condition", "Exit condition"],
-    ]),
-  
-  ];
-
-  if (Array.isArray(extraction.assumptions) && extraction.assumptions.length) {
-    sections.push(
-      `## Assumptions\n${extraction.assumptions
-        .filter(Boolean)
-        .map((item) => `- ${item}`)
-        .join("\n")}`
-    );
-  }
-
-  sections.push("## Hazards\n");
-
-  return sections.filter(Boolean).join("\n\n");
-};
+import { parseControlStructureText } from "../controlStructureText";
+import { formatExtractedSystemDescription } from "../descriptionFormatter";
 
 export default function GenerateForm({
   projectName,
   setProjectName,
   systemDescription,
   setSystemDescription,
+  controlStructureText,
+  setControlStructureText,
+  onCreateManualProject,
+  onSaveControlStructure,
+  isCreatingManualProject,
+  isSavingControlStructure,
   extractControlStructure,
   isExtracting,
   generateFullReport,
@@ -96,6 +24,12 @@ export default function GenerateForm({
     typeof systemDescription === "string"
       ? systemDescription
       : formatExtractedSystemDescription(systemDescription);
+  let structureError = "";
+  try {
+    parseControlStructureText(controlStructureText);
+  } catch (error) {
+    structureError = error.message;
+  }
 
   const clearReport = () => {
     localStorage.removeItem("stpa_report_id");
@@ -137,23 +71,48 @@ export default function GenerateForm({
           className="w-full rounded-2xl border border-slate-300 px-4 py-3 text-sm shadow-sm focus:border-blue-500 focus:outline-none"
         />
 
-        <textarea
-          placeholder="Enter detailed system description..."
-          value={displayedDescription}
-          onChange={(e) =>
-            setSystemDescription(e.target.value)
-          }
-          className="min-h-[20rem] w-full resize-y whitespace-pre-wrap rounded-2xl border border-slate-300 px-4 py-3 font-mono text-sm leading-6 shadow-sm focus:border-blue-500 focus:outline-none"
-        />
+        <div className="grid gap-4 lg:grid-cols-2">
+          <div>
+            <label htmlFor="system-description" className="mb-2 block text-sm font-medium text-slate-700">
+              System description
+            </label>
+            <textarea
+              id="system-description"
+              placeholder="Enter detailed system description..."
+              value={displayedDescription}
+              onChange={(e) => setSystemDescription(e.target.value)}
+              className="min-h-[20rem] w-full resize-y whitespace-pre-wrap rounded-2xl border border-slate-300 px-4 py-3 font-mono text-sm leading-6 shadow-sm focus:border-blue-500 focus:outline-none"
+            />
+            <div className="mt-1 text-right text-sm text-slate-500">
+              {displayedDescription.length} characters
+            </div>
+          </div>
+          <div>
+            <label htmlFor="control-structure-text" className="mb-2 block text-sm font-medium text-slate-700">
+              Control structure (editable text)
+            </label>
+            <textarea
+              id="control-structure-text"
+              aria-describedby="control-structure-help"
+              spellCheck="false"
+              placeholder={'C1 "Controller" [controller]\nP1 "Controlled process" [process]\nM1 "Cruise" [phase]\nC1 -> P1 : provide command / status feedback'}
+              value={controlStructureText}
+              onChange={(event) => setControlStructureText(event.target.value)}
+              className="min-h-[20rem] w-full resize-y whitespace-pre-wrap rounded-2xl border border-slate-300 px-4 py-3 font-mono text-sm leading-6 shadow-sm focus:border-blue-500 focus:outline-none"
+            />
+            <p id="control-structure-help" className="mt-1 text-sm text-slate-500">
+              One entity per line: <code>ID "Label" [controller|process|phase|subsystem]</code>;
+              the type may be omitted and is inferred from connections.
+              Connections use <code>Controller -&gt; Target : control actions / feedback</code>;
+              subsystems can use <code>ID contains member IDs</code>.
+            </p>
+            {structureError ? (
+              <p className="mt-2 text-sm text-red-700" role="alert">{structureError}</p>
+            ) : null}
+          </div>
+        </div>
 
         <div className="flex flex-wrap items-center justify-between gap-3">
-
-          <div className="text-sm text-slate-500">
-
-            {displayedDescription.length}
-            {" "}characters
-
-          </div>
 
           <button
             onClick={extractControlStructure}
@@ -171,6 +130,26 @@ export default function GenerateForm({
               : "Extract Control Structure"}
 
           </button>
+
+          {!report ? (
+            <button
+              type="button"
+              onClick={onCreateManualProject}
+              disabled={!projectName.trim() || isCreatingManualProject || isExtracting || isGeneratingFull || structureError}
+              className="rounded-2xl border border-blue-700 px-5 py-3 text-sm font-medium text-blue-800 hover:bg-blue-50 disabled:cursor-not-allowed disabled:opacity-50"
+            >
+              {isCreatingManualProject ? "Creating..." : "Create project manually"}
+            </button>
+          ) : (
+            <button
+              type="button"
+              onClick={onSaveControlStructure}
+              disabled={isSavingControlStructure || structureError}
+              className="rounded-2xl border border-blue-700 px-5 py-3 text-sm font-medium text-blue-800 hover:bg-blue-50 disabled:cursor-not-allowed disabled:opacity-50"
+            >
+              {isSavingControlStructure ? "Saving..." : "Save control structure"}
+            </button>
+          )}
 
           <button
             type="button"

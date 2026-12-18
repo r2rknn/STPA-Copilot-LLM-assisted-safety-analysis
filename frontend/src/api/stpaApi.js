@@ -27,6 +27,74 @@ export function loadReport(reportId) {
   return request(`/projects/${encodeURIComponent(reportId)}`);
 }
 
+export function listProjects() {
+  return request("/projects");
+}
+
+export function createManualProject(project) {
+  return request("/projects/manual", {
+    method: "POST",
+    body: JSON.stringify(project),
+  });
+}
+
+export function updateControlStructure(reportId, controlStructure) {
+  return request(
+    `/projects/${encodeURIComponent(reportId)}/control-structure`,
+    {
+      method: "PUT",
+      body: JSON.stringify(controlStructure),
+    },
+  );
+}
+
+export function createManualArtifact(reportId, artifactType, data) {
+  return request(`/projects/${encodeURIComponent(reportId)}/artifacts`, {
+    method: "POST",
+    body: JSON.stringify({ artifact_type: artifactType, data }),
+  });
+}
+
+export function updateLoss(reportId, lossId, loss) {
+  return request(
+    `/projects/${encodeURIComponent(reportId)}/losses/${encodeURIComponent(lossId)}`,
+    {
+      method: "PUT",
+      body: JSON.stringify(loss),
+    },
+  );
+}
+
+export function updateHazard(reportId, hazardId, hazard) {
+  return request(
+    `/projects/${encodeURIComponent(reportId)}/hazards/${encodeURIComponent(hazardId)}`,
+    {
+      method: "PUT",
+      body: JSON.stringify(hazard),
+    },
+  );
+}
+
+export function updateUca(reportId, ucaId, uca) {
+  return request(
+    `/projects/${encodeURIComponent(reportId)}/ucas/${encodeURIComponent(ucaId)}`,
+    {
+      method: "PUT",
+      body: JSON.stringify(uca),
+    },
+  );
+}
+
+export function updateLossScenario(reportId, scenarioId, scenario) {
+  return request(
+    `/projects/${encodeURIComponent(reportId)}/loss-scenarios/${encodeURIComponent(scenarioId)}`,
+    {
+      method: "PUT",
+      body: JSON.stringify(scenario),
+    },
+  );
+}
+
 export function updateReview(item) {
   return request("/projects/review-item", {
     method: "POST",

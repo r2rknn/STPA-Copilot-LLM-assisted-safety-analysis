@@ -1,7 +1,10 @@
-import { useState, useMemo, useEffect, useRef } from "react";
+import { useState, useMemo, useEffect, useRef, useCallback } from "react";
 import ReactFlow, {
   Background,
+  BaseEdge,
   Controls,
+  EdgeLabelRenderer,
+  getStraightPath,
   MiniMap,
   Handle,      
   Position,    
@@ -10,55 +13,67 @@ import ReactFlow, {
 import "reactflow/dist/style.css";
 import ControlActionUcaPanel from "./ControlActionUcaPanel";
 import { createSubsystemGroupNodes } from "./subsystemLayout";
-import { graphNodeHeight, layoutGraphNodes } from "./graphLayout";
+import { graphNodeHeight, layoutControlStructure } from "./graphLayout";
 
-// --- 1. OPTIMIZED STPA NODE ARCHITECTURE WITH SPATIALLY SEPARATED TARGET HOOKS ---
 const STPANode = ({ data }) => {
+  const handles = [
+    ...data.ports.top.map((port) => ({ ...port, position: Position.Top })),
+    ...data.ports.bottom.map((port) => ({ ...port, position: Position.Bottom })),
+  ];
   return (
-    <div 
-      className="flex items-center justify-center text-center select-none w-full h-full"
-      style={{
-        ...data.style,
-        width: "100%",
-        height: "100%",
-        boxSizing: "border-box",
-      }}
-    >
-      {/* Spatially Distributed Top Target Ports to prevent vertical line stacking.
-        By splitting target handles into left-heavy and right-heavy lanes,
-        incoming paths drop straight into unique slots rather than merging over the middle axis.
-      */}
-      <Handle type="target" position={Position.Top} id="top" style={{ left: '50%', background: '#94A3B8', opacity: data.nodeType === "feedback" ? 0 : 1 }} />
-      <Handle type="target" position={Position.Top} id="top-offset-left-1" style={{ left: '15%', opacity: 0 }} />
-      <Handle type="target" position={Position.Top} id="top-offset-left-2" style={{ left: '30%', opacity: 0 }} />
-      <Handle type="target" position={Position.Top} id="top-offset-right-1" style={{ left: '70%', opacity: 0 }} />
-      <Handle type="target" position={Position.Top} id="top-offset-right-2" style={{ left: '85%', opacity: 0 }} />
-
-      {/* Spatially Distributed Bottom Source Ports */}
-      <Handle type="source" position={Position.Bottom} id="bottom" style={{ left: '50%', background: '#94A3B8', opacity: data.nodeType === "feedback" ? 0 : 1 }} />
-      <Handle type="source" position={Position.Bottom} id="bottom-offset-left-1" style={{ left: '15%', opacity: 0 }} />
-      <Handle type="source" position={Position.Bottom} id="bottom-offset-left-2" style={{ left: '30%', opacity: 0 }} />
-      <Handle type="source" position={Position.Bottom} id="bottom-offset-right-1" style={{ left: '70%', opacity: 0 }} />
-      <Handle type="source" position={Position.Bottom} id="bottom-offset-right-2" style={{ left: '85%', opacity: 0 }} />
-      
-      {/* Lateral Feedback Ports (Left) */}
-      <Handle type="source" position={Position.Left} id="left-src-0" style={{ top: '25%', opacity: 0 }} />
-      <Handle type="source" position={Position.Left} id="left-src-1" style={{ top: '50%', opacity: 0 }} />
-      <Handle type="source" position={Position.Left} id="left-src-2" style={{ top: '75%', opacity: 0 }} />
-      <Handle type="target" position={Position.Left} id="left-tgt-0" style={{ top: '25%', opacity: 0 }} />
-      <Handle type="target" position={Position.Left} id="left-tgt-1" style={{ top: '50%', opacity: 0 }} />
-      <Handle type="target" position={Position.Left} id="left-tgt-2" style={{ top: '75%', opacity: 0 }} />
-
-      {/* Lateral Feedback Ports (Right) */}
-      <Handle type="source" position={Position.Right} id="right-src-0" style={{ top: '25%', opacity: 0 }} />
-      <Handle type="source" position={Position.Right} id="right-src-1" style={{ top: '50%', opacity: 0 }} />
-      <Handle type="source" position={Position.Right} id="right-src-2" style={{ top: '75%', opacity: 0 }} />
-      <Handle type="target" position={Position.Right} id="right-tgt-0" style={{ top: '25%', opacity: 0 }} />
-      <Handle type="target" position={Position.Right} id="right-tgt-1" style={{ top: '50%', opacity: 0 }} />
-      <Handle type="target" position={Position.Right} id="right-tgt-2" style={{ top: '75%', opacity: 0 }} />
-
-      <span className="px-3 font-semibold break-words leading-tight">{data.label}</span>
+    <div className="flex h-full w-full items-center justify-center text-center select-none">
+      {handles.map((port) => (
+        <Handle
+          key={port.id}
+          id={port.id}
+          type={port.type}
+          position={port.position}
+          style={{ left: port.offset, width: 1, height: 1, opacity: 0, border: 0 }}
+        />
+      ))}
+      <span className="px-3 font-medium leading-tight">{data.label}</span>
     </div>
+  );
+};
+
+const SignalEdge = ({ id, sourceX, sourceY, targetX, targetY, markerEnd, style, data }) => {
+  const [path] = getStraightPath({ sourceX, sourceY, targetX, targetY });
+  const labelY = Math.min(sourceY, targetY) + 22;
+  const labelStyle = {
+    position: "absolute",
+    top: 0,
+    left: 0,
+    transform: `translate(${data.labelX}px, ${labelY}px) ${data.align === "right" ? "translate(-100%, 0)" : ""}`,
+    pointerEvents: "all",
+    color: data.color,
+    fontSize: 12,
+    lineHeight: "16px",
+    textAlign: data.align,
+    whiteSpace: "nowrap",
+  };
+  return (
+    <>
+      <BaseEdge id={id} path={path} markerEnd={markerEnd} style={style} />
+      <EdgeLabelRenderer>
+        <div style={labelStyle}>
+          {data.actions?.map((action) => (
+            <button
+              key={action.id}
+              type="button"
+              className="block border-0 bg-transparent p-0 text-inherit"
+              style={{ color: "inherit", cursor: "pointer", lineHeight: "16px" }}
+              onClick={(event) => {
+                event.stopPropagation();
+                data.onSelectAction(action);
+              }}
+            >
+              {action.name}
+            </button>
+          ))}
+          {data.feedback?.map((label, index) => <div key={`${label}-${index}`}>{label}</div>)}
+        </div>
+      </EdgeLabelRenderer>
+    </>
   );
 };
 
@@ -70,6 +85,9 @@ const SubsystemNode = ({ data }) => (
   </div>
 );
 
+const NODE_TYPES = { stpa: STPANode, subsystem: SubsystemNode };
+const EDGE_TYPES = { signal: SignalEdge };
+
 export default function ControlStructureGraph({
   report,
   onGenerateUcas,
@@ -79,10 +97,16 @@ export default function ControlStructureGraph({
   const [selectedNode, setSelectedNode] = useState(null);
   const flowInstance = useRef(null);
   const containerRef = useRef(null);
-  const nodeTypes = useMemo(
-    () => ({ stpa: STPANode, subsystem: SubsystemNode }),
-    [],
-  );
+  const selectControlAction = useCallback((action) => {
+    setSelectedNode({
+      id: String(action.id),
+      data: {
+        label: action.name || action.control_action_name || "Control Action",
+        nodeType: "control_action",
+        item: action,
+      },
+    });
+  }, []);
 
   const { baseNodes, baseEdges } = useMemo(() => {
     const controllers = report?.control_structure?.controllers || [];
@@ -103,15 +127,7 @@ export default function ControlStructureGraph({
         nodeType: "controller",
         item: node,
       },
-      style: {
-        background: "#BDE3F1",
-        border: "2px solid #183746",
-        borderRadius: "5px",
-        padding: "10px",
-        width: 190,
-        fontWeight: 600,
-        fontSize: 16,
-      },
+      style: { width: 190 },
     }));
 
     // Map Processes
@@ -127,205 +143,144 @@ export default function ControlStructureGraph({
         nodeType: "controlled_process",
         item: node,
       },
-      style: {
-        background: "#94DBA6",
-        border: "2px solid #183746",
-        borderRadius: "5px",
-        padding: "10px",
-        width: 190,
-        fontWeight: 600,
-        fontSize: 16,
-      },
+      style: { width: 190 },
     }));
 
-    // Map Intermediary Control Action Boundary Boxes
-    const actionNodes = controlActions.map((action) => ({
-      id: action.id,
-      type: "stpa",
-      position: { x: 0, y: 0 },
-      data: {
-        label:
-          action.name ||
-          action.control_action_name ||
-          "Control Action",
-
-        nodeType: "control_action",
-        item: action,
-      },
-      style: {
-        background: "#F2B5C9",
-        border: "2px solid #183746",
-        borderRadius: "5px",
-        padding: "8px",
-        width: 210,
-        fontWeight: 500,
-        fontSize: 16,
-      },
-    }));
-
-    const rawNodes = [...controllerNodes, ...processNodes, ...actionNodes].map(
-      (node) => ({
+    const rawNodes = [...controllerNodes, ...processNodes].map((node) => {
+      const width = Math.max(110, Array.from(node.data.label).length * 6.6 + 32);
+      return {
         ...node,
+        data: { ...node.data, ports: { top: [], bottom: [] } },
         style: {
-          ...node.style,
+          width,
+          height: graphNodeHeight(node.data.label, width, 12),
           boxSizing: "border-box",
-          height: graphNodeHeight(node.data.label, node.style.width),
+          background: "transparent",
+          border: "3px solid #16181c",
+          borderRadius: 16,
+          padding: 0,
+          color: "#16181c",
+          fontWeight: 500,
+          fontSize: 12,
         },
-      }),
-    );
+      };
+    });
+    const nodeById = new Map(rawNodes.map((node) => [String(node.id), node]));
+    const linksByPair = new Map();
+    const ensureLink = (from, to) => {
+      const sourceId = String(from);
+      const targetId = String(to);
+      if (!nodeById.has(sourceId) || !nodeById.has(targetId)) return null;
+      const key = `${sourceId}\u0000${targetId}`;
+      if (!linksByPair.has(key)) {
+        linksByPair.set(key, { from: sourceId, to: targetId, actions: [], feedback: [] });
+      }
+      return linksByPair.get(key);
+    };
 
-    // Array handles collection to spread out target slots dynamically
-    const leftSourcePool = ["bottom-offset-left-2", "bottom-offset-left-1"];
-    const rightSourcePool = ["bottom-offset-right-1", "bottom-offset-right-2"];
-    const leftTargetPool = ["top-offset-left-2", "top-offset-left-1"];
-    const rightTargetPool = ["top-offset-right-1", "top-offset-right-2"];
-
-    // Compute Non-Overlapping Downward Control Action Paths
-    const caEdges = controlActions.flatMap((action, index) => {
+    controlActions.forEach((action) => {
       const source = action.source_controller || action.source || action.controller_id;
-      const target =
-        action.target_id ||
-        action.target_controller_id ||
-        action.target_process_id ||
-        action.target_process ||
-        action.target;
-
-      if (!source || !target) return [];
-
-      // Determine lane distribution strictly on odd/even sequence pools
-      const sourceHandleIdx = index % 2 === 0 ? leftSourcePool[index % 2] : rightSourcePool[index % 2];
-      const targetHandleIdx = index % 2 === 0 ? leftTargetPool[index % 2] : rightTargetPool[index % 2];
-
-      return [
-        {
-          id: `ca-in-${index}`,
-          source: source,
-          sourceHandle: sourceHandleIdx, 
-          target: action.id,
-          targetHandle: "top", // Drops into the action block top-center
-          type: "smoothstep",
-          pathOptions: { borderRadius: 12 }, // Keeps angles rounded, forcing independent layout path tracks
-          animated: true,
-          style: { stroke: "#334155", strokeWidth: 1.5 },
-          markerEnd: { type: "arrowclosed", color: "#334155" },
-        },
-        {
-          id: `ca-out-${index}`,
-          source: action.id,
-          sourceHandle: "bottom", // Flows from the action block bottom-center
-          target: target,
-          targetHandle: targetHandleIdx, 
-          type: "smoothstep",
-          pathOptions: { borderRadius: 12 },
-          animated: true,
-          style: { stroke: "#334155", strokeWidth: 1.5 },
-          markerEnd: { type: "arrowclosed", color: "#334155" },
-        },
-      ];
+      const target = action.target_id || action.target_controller_id || action.target_process_id || action.target_process || action.target;
+      const link = ensureLink(source, target);
+      if (link) link.actions.push({ ...action, name: action.name || action.control_action_name || "Control Action" });
     });
 
-    // Compute Upward Feedback Loop Side Tracks
-    const feedbackEdges = report?.control_structure?.feedback || [];
-    const feedbackNodes = [];
-    const feedbackLayoutEdges = [];
     const controllerIds = new Set(controllers.map((controller) => String(controller.id)));
-    const processIds = new Set(processes.map((process) => String(process.id)));
-    const knownNodeIds = new Set(rawNodes.map((node) => String(node.id)));
-    const fbEdges = feedbackEdges
-      .map((fb, index) => {
-        const source = fb.source_id || fb.source || fb.source_process; 
-        const target = fb.target_controller || fb.target;
-
-        if (!source || !target || !knownNodeIds.has(String(source)) || !knownNodeIds.has(String(target))) return null;
-
-        const side = index % 2 === 0 ? "left" : "right";
-        const slot = Math.floor(index / 2) % 3;
-        const label = fb.name || "feedback";
-        let labelId = `feedback-label-${index}`;
-        while (knownNodeIds.has(labelId)) labelId += "-";
-        knownNodeIds.add(labelId);
-        const labelWidth = Math.min(320, Math.max(100, Array.from(label).length * 14 + 20));
-        feedbackNodes.push({
-          id: labelId,
-          type: "stpa",
-          position: { x: 0, y: 0 },
-          data: { label, nodeType: "feedback" },
-          style: {
-            width: labelWidth,
-            height: graphNodeHeight(label, labelWidth, 14),
-            boxSizing: "border-box",
-            fontSize: 14,
-            color: "#183746",
-            background: "#E7E7E7",
-            border: "2px solid #183746",
-            borderRadius: 4,
-            pointerEvents: "none",
-          },
-          selectable: false,
-          draggable: false,
-          connectable: false,
-        });
-        if (processIds.has(String(source)) && controllerIds.has(String(target))) {
-          feedbackLayoutEdges.push(
-            { source: target, target: labelId },
-            { source: labelId, target: source },
-          );
-        }
-
-        const edgeStyle = {
-          type: "smoothstep",
-          pathOptions: { borderRadius: 16 },
-          style: { stroke: "#7C3AED", strokeWidth: 2, strokeDasharray: "5 4" },
-          logicalSource: source,
-          logicalTarget: target,
-        };
-        return [{
-          ...edgeStyle,
-          id: `fb-in-${index}`,
-          source: source,
-          sourceHandle: `${side}-src-${slot}`,
-          target: labelId,
-          targetHandle: `${side}-tgt-${slot}`,
-        }, {
-          ...edgeStyle,
-          id: fb.id || `fb-out-${index}`,
-          source: labelId,
-          sourceHandle: `${side}-src-${slot}`,
-          target: target,
-          targetHandle: `${side}-tgt-${slot}`,
-          markerEnd: { type: "arrowclosed", color: "#7C3AED" },
-        }];
-      })
-      .filter(Boolean)
-      .flat();
-
-    const rawEdges = [...caEdges, ...fbEdges];
-
-    const processControllerEdges = processes.flatMap((process) => {
+    processes.forEach((process) => {
       const sourceControllerIds = Array.isArray(process.source_controller_id)
         ? process.source_controller_id
         : process.source_controller_id
           ? [process.source_controller_id]
           : [];
 
-      return sourceControllerIds
+      sourceControllerIds
         .filter((controllerId) => controllerIds.has(String(controllerId)))
-        .map((controllerId) => ({
-          source: String(controllerId),
-          target: String(process.id),
-        }));
+        .forEach((controllerId) => ensureLink(controllerId, process.id));
     });
-    const layoutEdges = [
-      ...caEdges,
-      ...processControllerEdges,
-      ...feedbackLayoutEdges,
-    ];
+    const feedback = report?.control_structure?.feedback || [];
+    feedback.forEach((item) => {
+      const source = item.source_id || item.source || item.source_process;
+      const target = item.target_controller || item.target;
+      const link = ensureLink(target, source);
+      if (link) link.feedback.push(item.name || "feedback");
+    });
 
-    const allNodes = [...rawNodes, ...feedbackNodes];
-    const layoutedNodes = layoutGraphNodes(allNodes, layoutEdges);
+    const links = [...linksByPair.values()];
+    const layout = layoutControlStructure(rawNodes, links);
+    const laidOutById = new Map(layout.nodes.map((node) => [String(node.id), node]));
+    const rawEdges = [];
+    layout.links.forEach((link, index) => {
+      const actionSource = laidOutById.get(link.from);
+      const actionTarget = laidOutById.get(link.to);
+      const feedbackSource = actionTarget;
+      const feedbackTarget = actionSource;
+      const controlX = link.x;
+      const feedbackX = link.x + 24;
+      const controlSourceHandle = `control-source-${index}`;
+      const controlTargetHandle = `control-target-${index}`;
+      const feedbackSourceHandle = `feedback-source-${index}`;
+      const feedbackTargetHandle = `feedback-target-${index}`;
+      actionSource.data.ports.bottom.push({
+        id: controlSourceHandle,
+        type: "source",
+        offset: controlX - actionSource.position.x,
+      });
+      actionTarget.data.ports.top.push({
+        id: controlTargetHandle,
+        type: "target",
+        offset: controlX - actionTarget.position.x,
+      });
+      feedbackSource.data.ports.top.push({
+        id: feedbackSourceHandle,
+        type: "source",
+        offset: feedbackX - feedbackSource.position.x,
+      });
+      feedbackTarget.data.ports.bottom.push({
+        id: feedbackTargetHandle,
+        type: "target",
+        offset: feedbackX - feedbackTarget.position.x,
+      });
+      rawEdges.push(
+        {
+          id: `control-${index}`,
+          source: link.from,
+          sourceHandle: controlSourceHandle,
+          target: link.to,
+          targetHandle: controlTargetHandle,
+          type: "signal",
+          data: {
+            actions: link.actions,
+            actionIds: link.actions.map((action) => String(action.id)),
+            onSelectAction: selectControlAction,
+            labelX: controlX - 6,
+            align: "right",
+            color: "#d62828",
+          },
+          style: { stroke: "#d62828", strokeWidth: 1.8 },
+          markerEnd: { type: "arrowclosed", color: "#d62828" },
+        },
+        {
+          id: `feedback-${index}`,
+          source: link.to,
+          sourceHandle: feedbackSourceHandle,
+          target: link.from,
+          targetHandle: feedbackTargetHandle,
+          type: "signal",
+          data: {
+            feedback: link.feedback,
+            actionIds: link.actions.map((action) => String(action.id)),
+            labelX: feedbackX + 6,
+            align: "left",
+            color: "#2f4bd8",
+          },
+          style: { stroke: "#2f4bd8", strokeWidth: 1.8 },
+          markerEnd: { type: "arrowclosed", color: "#2f4bd8" },
+        },
+      );
+    });
 
     const groupedNodes = createSubsystemGroupNodes(
-      layoutedNodes,
+      layout.nodes,
       report?.control_structure?.subsystems || [],
     );
 
@@ -333,7 +288,7 @@ export default function ControlStructureGraph({
       baseNodes: groupedNodes,
       baseEdges: rawEdges,
     };
-  }, [report]);
+  }, [report, selectControlAction]);
 
   useEffect(() => {
     if (!flowInstance.current || baseNodes.length === 0) return;
@@ -476,6 +431,11 @@ export default function ControlStructureGraph({
     baseEdges.forEach((edge) => {
       const source = edge.logicalSource || edge.source;
       const target = edge.logicalTarget || edge.target;
+      if (edge.data?.actionIds?.includes(String(activeNodeId))) {
+        edgeSet.add(edge.id);
+        nodeSet.add(source);
+        nodeSet.add(target);
+      }
       if (source === activeNodeId) {
         edgeSet.add(edge.id);
         nodeSet.add(target);
@@ -537,7 +497,8 @@ export default function ControlStructureGraph({
         <ReactFlow
           nodes={finalNodes}       
           edges={finalEdges}       
-          nodeTypes={nodeTypes}    
+          nodeTypes={NODE_TYPES}
+          edgeTypes={EDGE_TYPES}
           fitView
           fitViewOptions={{ padding: 0.25 }}
           minZoom={0.2}

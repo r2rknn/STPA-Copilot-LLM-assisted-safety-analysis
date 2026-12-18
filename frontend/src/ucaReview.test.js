@@ -1,20 +1,29 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { reviewCounts, reviewLabel, reviewStatus } from "./ucaReview.js";
+import { REVIEW_CHOICES, reviewCounts, reviewLabel, reviewStatus } from "./ucaReview.js";
 
-test("legacy and new review statuses use the requested labels", () => {
-    assert.equal(reviewLabel("Approved"), "Correct and useful");
-    assert.equal(reviewLabel("Needs Human Input"), "Correct but requires human input");
-    assert.equal(reviewLabel("Rejected"), "Incorrect");
+test("UCA review choices use the requested labels and normalize legacy statuses", () => {
+    assert.deepEqual(REVIEW_CHOICES.map((choice) => choice.label), [
+        "Approve",
+        "Requires attention",
+        "Decline",
+    ]);
+    assert.equal(reviewLabel("Approve"), "Approve");
+    assert.equal(reviewLabel("Requires attention"), "Requires attention");
+    assert.equal(reviewLabel("Decline"), "Decline");
+    assert.equal(reviewLabel("Approved"), "Approve");
+    assert.equal(reviewLabel("Needs Human Input"), "Requires attention");
+    assert.equal(reviewLabel("Rejected"), "Decline");
+    assert.equal(reviewStatus({ review_status: "Approved" }), "Approve");
     assert.equal(reviewStatus({}), "Pending");
 });
 
 test("mixed heatmap cells retain counts for every outcome", () => {
     assert.deepEqual(reviewCounts([
+        { review_status: "Approve" },
         { review_status: "Approved" },
-        { review_status: "Approved" },
-        { review_status: "Needs Human Input" },
+        { review_status: "Requires attention" },
         { review_status: "Rejected" },
         {},
-    ]), { Approved: 2, "Needs Human Input": 1, Rejected: 1, Pending: 1 });
+    ]), { Approve: 2, "Requires attention": 1, Decline: 1, Pending: 1 });
 });

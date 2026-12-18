@@ -16,7 +16,11 @@ from app.schemas.stpa import (
     UnsafeControlAction,
     UCAType,
 )
-from app.services.llm_json_service import ask_llm_for_json, get_env_temperature
+from app.services.llm_json_service import (
+    ask_llm_for_json,
+    get_env_temperature,
+    get_uca_model_name,
+)
 from app.services.llm_metrics_service import tracked
 
 DEFAULT_UCA_TEMPERATURE = 0.9
@@ -231,6 +235,7 @@ def build_llm_uca_candidate_plan(
         temperature=get_env_temperature(
             "UCA_LLM_TEMPERATURE", DEFAULT_UCA_TEMPERATURE
         ),
+        model=get_uca_model_name(),
     )
 
     items = []
@@ -267,10 +272,25 @@ def generate_llm_ucs(
         hazards=hazards,
         max_candidates=10,
     )
-    ucas = [
-        llm_candidate_to_uca(candidate, control_structure, hazards)
-        for candidate in candidates
-    ]
+    known_action_ids = {
+        str(action.id) for action in control_structure.control_actions
+    }
+    ucas: list[UnsafeControlAction] = []
+    invalid_action_ids: list[str] = []
+    for candidate in candidates:
+        action_id = str(candidate.get("control_action_id") or "")
+        if action_id not in known_action_ids:
+            invalid_action_ids.append(action_id or "<missing>")
+            continue
+        ucas.append(llm_candidate_to_uca(candidate, control_structure, hazards))
+
+    if invalid_action_ids:
+        print(
+            f"Skipped {len(invalid_action_ids)} LLM UCA candidate(s) with "
+            "unknown control action IDs: "
+            f"{', '.join(sorted(set(invalid_action_ids)))}"
+        )
+
     dedup: dict[tuple[str, str, str], UnsafeControlAction] = {}
     for uca in ucas:
         key = (

@@ -1,6 +1,5 @@
 import { useState } from "react";
-// 1. Import the formatter function from GenerateForm (or your shared helpers file)
-import { formatExtractedSystemDescription } from "./GenerateForm";
+import { formatExtractedSystemDescription } from "../descriptionFormatter";
 
 export default function PdfUpload({
   setProjectName,

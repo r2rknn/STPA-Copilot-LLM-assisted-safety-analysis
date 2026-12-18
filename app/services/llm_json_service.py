@@ -22,6 +22,7 @@ from typing import Any
 from dotenv import load_dotenv
 #from openai import OpenAI
 
+from app.llm_config import get_model_name, get_uca_model_name
 from app.services.llm_metrics_service import record_llm_call
 
 
@@ -51,17 +52,6 @@ def get_ollama_native_url() -> str:
         "OLLAMA_NATIVE_URL",
         "http://127.0.0.1:11434",
     ).rstrip("/")
-
-
-def get_model_name() -> str:
-    """
-    Returns the Ollama model name from the environment.
-    """
-
-    return os.getenv(
-        "OLLAMA_MODEL",
-        "gemma4:12b",
-    )
 
 
 def use_ollama_thinking() -> bool:
@@ -244,6 +234,7 @@ def request_ollama_chat(
     debug_label: str,
     thinking: bool,
     temperature: float | None = None,
+    model: str | None = None,
 ) -> str:
     """
     Sends one chat request through Ollama's native API and returns content.
@@ -252,7 +243,9 @@ def request_ollama_chat(
     content field through the OpenAI-compatible endpoint.
     """
 
-    model_name = get_model_name()
+    model_name = get_model_name() if model is None else model
+
+    print(f"{debug_label}: using Ollama model '{model_name}'.")
 
     url = (
         f"{get_ollama_native_url()}"
@@ -365,6 +358,7 @@ def make_json_request(
     debug_label: str,
     thinking: bool | None = None,
     temperature: float | None = None,
+    model: str | None = None,
 ) -> str:
     """
     Sends one JSON request through Ollama's native API.
@@ -387,6 +381,7 @@ def make_json_request(
         debug_label=debug_label,
         thinking=resolved_thinking,
         temperature=temperature,
+        model=model,
     )
 
     if not content and resolved_thinking:
@@ -401,6 +396,7 @@ def make_json_request(
             debug_label=debug_label,
             thinking=False,
             temperature=temperature,
+            model=model,
         )
 
     if not content:
@@ -415,6 +411,7 @@ def make_json_request(
 def repair_json_response(
     malformed_text: str,
     debug_label: str,
+    model: str | None = None,
 ) -> str:
     repair_prompt = f"""
 Convert the text below into exactly one valid JSON object.
@@ -436,6 +433,7 @@ Malformed response:
         ),
         user_content=repair_prompt,
         debug_label=f"{debug_label} repair",
+        model=model,
     )
 
     # print(
@@ -487,6 +485,7 @@ def ask_llm_for_json(
     debug_label: str = "LLM JSON",
     thinking: bool | None = None,
     temperature: float | None = None,
+    model: str | None = None,
 ) -> dict:
     """
     Sends a staged extraction request to Ollama and returns parsed JSON.
@@ -499,12 +498,14 @@ def ask_llm_for_json(
     5. Raise an informative error if the repair also fails.
     """
 
+    request_model = get_model_name() if model is None else model
     raw_content = make_json_request(
-    system_prompt=system_prompt,
-    user_content=user_content,
-    debug_label=debug_label,
-    thinking=thinking,
-    temperature=temperature,
+        system_prompt=system_prompt,
+        user_content=user_content,
+        debug_label=debug_label,
+        thinking=thinking,
+        temperature=temperature,
+        model=request_model,
     )
 
     try:
@@ -540,8 +541,9 @@ def ask_llm_for_json(
 
     # Retry once by asking the model to repair only the JSON structure.
     repaired_content = repair_json_response(
-    malformed_text=raw_content,
-    debug_label=debug_label,
+        malformed_text=raw_content,
+        debug_label=debug_label,
+        model=request_model,
     )
 
     try:

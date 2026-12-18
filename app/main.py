@@ -31,12 +31,19 @@ app.add_middleware(
 
 
 from app.schemas.stpa import (
+    ControlStructure,
     FullSTPAReport,
+    HazardReference,
     Hazard,
     Loss,
+    LossScenario,
     ReviewItemRequest,
+    SafetyConstraint,
     STPAProject,
     STPASummary,
+    SystemConstraint,
+    UnsafeControlAction,
+    UCAType,
 )
 
 from app.services.pdf_extraction_service import (
@@ -46,6 +53,7 @@ from app.services.pdf_extraction_service import (
 from app.services.db_service import (
     save_report,
     load_report,
+    list_reports,
     update_report,
 )
 
@@ -110,6 +118,39 @@ class LossCreateRequest(BaseModel):
     name: Optional[str] = None
     description: str
 
+class LossUpdateRequest(BaseModel):
+    name: Optional[str] = None
+    description: str
+
+class HazardUpdateRequest(BaseModel):
+    name: Optional[str] = None
+    description: str
+    affected_component: Optional[str] = None
+    related_losses: list[str] = Field(default_factory=list)
+
+class UcaUpdateRequest(BaseModel):
+    control_action_id: str
+    related_hazard_ids: list[str] = Field(default_factory=list)
+    mission_phase_id: Optional[str] = None
+    uca_type: UCAType
+    description: str
+    priority: str = "Medium"
+
+class LossScenarioUpdateRequest(BaseModel):
+    scenario_category: str
+    scenario_description: str
+    possible_causes: list[str] = Field(default_factory=list)
+    suggested_mitigations: list[str] = Field(default_factory=list)
+    priority: str = "Medium"
+
+class ManualProjectCreateRequest(BaseModel):
+    project: STPAProject
+    control_structure: ControlStructure
+
+class ManualArtifactCreateRequest(BaseModel):
+    artifact_type: str
+    data: dict
+
 @app.get("/test-cors")
 def test_cors():
     return {"message": "cors works"}
@@ -120,6 +161,35 @@ def root():
     return {
         "message": "STPA AI backend is running"
     }
+
+
+@app.post("/projects/manual")
+def create_manual_project(request: ManualProjectCreateRequest):
+    """Create and persist a report from user-authored STPA artifacts."""
+    project = request.project
+    control_structure = request.control_structure
+    validation_issues = validate_control_structure(control_structure)
+    report = FullSTPAReport(
+        project_id=project.id,
+        project_name=project.name,
+        system_description=project.system_description,
+        losses=project.losses,
+        hazards=project.hazards,
+        control_structure=control_structure,
+        validation_issues=validation_issues,
+        summary=STPASummary(
+            total_mission_phases=len(control_structure.mission_phases),
+            total_controllers=len(control_structure.controllers),
+            total_controlled_processes=len(control_structure.controlled_processes),
+            total_control_actions=len(control_structure.control_actions),
+            total_feedback_paths=len(control_structure.feedback),
+            total_validation_issues=len(validation_issues),
+            total_system_constraints=0,
+            minimum_priority="Low",
+        ),
+    )
+    report_id = save_report(report)
+    return {"report_id": report_id, "report": report.model_dump(mode="json")}
 
 
 @app.post("/projects/generate-full-analysis")
@@ -138,6 +208,320 @@ def generate_full_analysis(
         "report_id": report_id,
         "report": report
     }
+
+
+@app.put("/projects/{report_id}/control-structure")
+def update_control_structure(report_id: str, control_structure: ControlStructure):
+    """Replace a saved report's control structure with a validated manual edit."""
+    data = load_report(report_id)
+    if not data:
+        raise HTTPException(status_code=404, detail="Report not found.")
+
+    report = FullSTPAReport.model_validate(data)
+    def action_signature(action):
+        target_type = getattr(action.target_type, "value", action.target_type)
+        return (
+            str(action.name),
+            str(action.source_controller),
+            str(target_type),
+            str(action.target_id),
+        )
+
+    previous_actions = {
+        str(action.id): action_signature(action)
+        for action in report.control_structure.control_actions
+    }
+    new_actions = {
+        str(action.id): action_signature(action)
+        for action in control_structure.control_actions
+    }
+    invalidated_action_ids = {
+        action_id
+        for action_id, signature in previous_actions.items()
+        if new_actions.get(action_id) != signature
+    }
+    for uca_id in {
+        str(uca.id)
+        for uca in _all_report_ucas(report)
+        if str(uca.control_action_id) in invalidated_action_ids
+    }:
+        delete_uca(report, uca_id)
+
+    report.control_structure = control_structure
+    phase_ids = {str(phase.id) for phase in control_structure.mission_phases}
+    for uca in _all_report_ucas(report):
+        if uca.mission_phase_id and str(uca.mission_phase_id) not in phase_ids:
+            uca.mission_phase_id = None
+            uca.mission_phase_name = None
+    for artifact in [*report.safety_constraints, *report.loss_scenarios]:
+        if artifact.mission_phase_id and str(artifact.mission_phase_id) not in phase_ids:
+            artifact.mission_phase_id = None
+            artifact.mission_phase_name = None
+    report.validation_issues = validate_control_structure(control_structure)
+    report.summary.total_mission_phases = len(control_structure.mission_phases)
+    report.summary.total_controllers = len(control_structure.controllers)
+    report.summary.total_controlled_processes = len(
+        control_structure.controlled_processes
+    )
+    report.summary.total_control_actions = len(control_structure.control_actions)
+    report.summary.total_feedback_paths = len(control_structure.feedback)
+    report.summary.total_validation_issues = len(report.validation_issues)
+    _refresh_uca_summary(report)
+    updated_report = report.model_dump(mode="json")
+    update_report(report_id, updated_report)
+    return {"report_id": report_id, "report": updated_report}
+
+
+def _next_manual_id(collection: list, prefix: str) -> str:
+    used_ids = {str(item.id) for item in collection}
+    numbers = [
+        int(item_id[len(prefix) + 1:])
+        for item_id in used_ids
+        if item_id.startswith(f"{prefix}-")
+        and item_id[len(prefix) + 1:].isdigit()
+    ]
+    next_number = max(numbers, default=0) + 1
+    while f"{prefix}-{next_number}" in used_ids:
+        next_number += 1
+    return f"{prefix}-{next_number}"
+
+
+@app.post("/projects/{report_id}/artifacts")
+def create_manual_artifact(report_id: str, request: ManualArtifactCreateRequest):
+    """Create a user-authored STPA artifact in the report's standard collection."""
+    data = load_report(report_id)
+    if not data:
+        raise HTTPException(status_code=404, detail="Report not found.")
+
+    report = FullSTPAReport.model_validate(data)
+    artifact_type = request.artifact_type.strip().lower()
+    values = request.data
+
+    try:
+        if artifact_type == "uca":
+            action = next(
+                (
+                    item
+                    for item in report.control_structure.control_actions
+                    if str(item.id) == str(values.get("control_action_id", ""))
+                ),
+                None,
+            )
+            if action is None:
+                raise HTTPException(status_code=422, detail="Select a valid control action.")
+            hazard = next(
+                (
+                    item
+                    for item in report.hazards
+                    if str(item.id) == str(values.get("related_hazard_id", ""))
+                ),
+                None,
+            )
+            if hazard is None:
+                raise HTTPException(status_code=422, detail="Select a valid hazard.")
+            phase = next(
+                (
+                    item
+                    for item in report.control_structure.mission_phases
+                    if str(item.id) == str(values.get("mission_phase_id", ""))
+                ),
+                None,
+            ) if values.get("mission_phase_id") else None
+            if values.get("mission_phase_id") and phase is None:
+                raise HTTPException(status_code=422, detail="Select a valid mission phase.")
+
+            source = next(
+                item for item in report.control_structure.controllers
+                if str(item.id) == str(action.source_controller)
+            )
+            target_collection = (
+                report.control_structure.controllers
+                if str(getattr(action.target_type, "value", action.target_type)) == "controller"
+                else report.control_structure.controlled_processes
+            )
+            target = next(
+                item for item in target_collection
+                if str(item.id) == str(action.target_id)
+            )
+            description = str(values.get("description", "")).strip()
+            if not description:
+                raise HTTPException(status_code=422, detail="UCA description is required.")
+            uca = UnsafeControlAction(
+                id=_next_manual_id(_all_report_ucas(report), "UCA"),
+                control_action_id=action.id,
+                control_action_name=action.name,
+                source_controller_id=source.id,
+                source_controller_name=source.name,
+                target_type=action.target_type,
+                target_id=action.target_id,
+                target_name=target.name,
+                target_process_id=(
+                    action.target_id
+                    if str(getattr(action.target_type, "value", action.target_type))
+                    == "controlled_process"
+                    else None
+                ),
+                target_process_name=(
+                    target.name
+                    if str(getattr(action.target_type, "value", action.target_type))
+                    == "controlled_process"
+                    else None
+                ),
+                uca_type=values.get("uca_type"),
+                mission_phase_id=phase.id if phase else None,
+                mission_phase_name=phase.name if phase else None,
+                related_hazards=[
+                    HazardReference(
+                        id=hazard.id,
+                        name=hazard.name,
+                        description=hazard.description,
+                    )
+                ],
+                related_hazard_id=hazard.id,
+                related_hazard_description=hazard.description,
+                description=description,
+                priority=values.get("priority") or "Medium",
+                candidate_valid=True,
+                candidate_validation_status="accepted",
+            )
+            report.unsafe_control_actions.append(uca)
+            _refresh_uca_summary(report)
+        elif artifact_type == "safety_constraint":
+            uca = next(
+                (
+                    item
+                    for item in _all_report_ucas(report)
+                    if str(item.id) == str(values.get("source_uca_id", ""))
+                ),
+                None,
+            )
+            if uca is None:
+                raise HTTPException(status_code=422, detail="Select a valid UCA.")
+            description = str(values.get("constraint_text", "")).strip()
+            if not description:
+                raise HTTPException(
+                    status_code=422, detail="Safety constraint text is required."
+                )
+            report.safety_constraints.append(
+                SafetyConstraint(
+                    id=_next_manual_id(report.safety_constraints, "SC"),
+                    source_uca_id=uca.id,
+                    source_uca_description=uca.description,
+                    control_action_id=uca.control_action_id,
+                    control_action_name=uca.control_action_name,
+                    mission_phase_id=uca.mission_phase_id,
+                    mission_phase_name=uca.mission_phase_name,
+                    related_hazard_id=uca.related_hazard_id,
+                    related_hazard_description=uca.related_hazard_description,
+                    constraint_text=description,
+                    rationale=str(values.get("rationale", "")).strip() or None,
+                    priority=values.get("priority") or "Medium",
+                )
+            )
+            report.summary.total_safety_constraints = len(report.safety_constraints)
+        elif artifact_type == "system_constraint":
+            description = str(values.get("description", "")).strip()
+            if not description:
+                raise HTTPException(
+                    status_code=422, detail="System constraint text is required."
+                )
+            related_hazards = list(
+                dict.fromkeys(map(str, values.get("related_hazards", [])))
+            )
+            known_hazards = {str(item.id) for item in report.hazards}
+            unknown_hazards = set(related_hazards) - known_hazards
+            if unknown_hazards:
+                raise HTTPException(
+                    status_code=422,
+                    detail=f"Unknown hazard IDs: {', '.join(sorted(unknown_hazards))}",
+                )
+            if not related_hazards:
+                raise HTTPException(
+                    status_code=422,
+                    detail="Select at least one related hazard.",
+                )
+            report.system_constraints.append(
+                SystemConstraint(
+                    id=_next_manual_id(report.system_constraints, "SSC"),
+                    description=description,
+                    related_hazards=related_hazards,
+                )
+            )
+            report.summary.total_system_constraints = len(report.system_constraints)
+        elif artifact_type == "loss_scenario":
+            uca = next(
+                (
+                    item
+                    for item in _all_report_ucas(report)
+                    if str(item.id) == str(values.get("source_uca_id", ""))
+                ),
+                None,
+            )
+            if uca is None:
+                raise HTTPException(status_code=422, detail="Select a valid UCA.")
+            description = str(values.get("scenario_description", "")).strip()
+            category = str(values.get("scenario_category", "")).strip()
+            if not description or not category:
+                raise HTTPException(
+                    status_code=422,
+                    detail="Scenario category and description are required.",
+                )
+            related_loss_ids = []
+            related_loss_descriptions = []
+            if uca.related_hazard_id:
+                hazard = next(
+                    (
+                        item
+                        for item in report.hazards
+                        if str(item.id) == str(uca.related_hazard_id)
+                    ),
+                    None,
+                )
+                if hazard:
+                    related_loss_ids = list(map(str, hazard.related_losses))
+                    loss_descriptions = {
+                        str(item.id): item.description for item in report.losses
+                    }
+                    related_loss_descriptions = [
+                        loss_descriptions[loss_id]
+                        for loss_id in related_loss_ids
+                        if loss_id in loss_descriptions
+                    ]
+            report.loss_scenarios.append(
+                LossScenario(
+                    id=_next_manual_id(report.loss_scenarios, "LS"),
+                    source_uca_id=uca.id,
+                    source_uca_description=uca.description,
+                    control_action_id=uca.control_action_id,
+                    control_action_name=uca.control_action_name,
+                    mission_phase_id=uca.mission_phase_id,
+                    mission_phase_name=uca.mission_phase_name,
+                    related_hazard_id=uca.related_hazard_id,
+                    related_hazard_description=uca.related_hazard_description,
+                    related_loss_ids=related_loss_ids,
+                    related_loss_descriptions=related_loss_descriptions,
+                    scenario_category=category,
+                    scenario_description=description,
+                    possible_causes=values.get("possible_causes") or [],
+                    suggested_mitigations=values.get("suggested_mitigations") or [],
+                    priority=values.get("priority") or "Medium",
+                )
+            )
+            report.summary.total_loss_scenarios = len(report.loss_scenarios)
+        else:
+            raise HTTPException(
+                status_code=422,
+                detail="Artifact type must be uca, safety_constraint, system_constraint, or loss_scenario.",
+            )
+    except HTTPException:
+        raise
+    except (ValueError, TypeError) as error:
+        raise HTTPException(status_code=422, detail=str(error)) from error
+
+    updated_report = report.model_dump(mode="json")
+    update_report(report_id, updated_report)
+    return {"report_id": report_id, "report": updated_report}
+
 
 @app.post("/projects/extract-losses")
 def extract_project_losses(
@@ -453,6 +837,82 @@ def add_hazard(report_id: str, request: HazardCreateRequest):
     return {"report_id": report_id, "report": updated_report}
 
 
+@app.put("/projects/{report_id}/hazards/{hazard_id}")
+def update_hazard(
+    report_id: str,
+    hazard_id: str,
+    request: HazardUpdateRequest,
+):
+    """Edit a hazard and refresh the report's embedded hazard references."""
+    data = load_report(report_id)
+    if not data:
+        raise HTTPException(status_code=404, detail="Report not found.")
+
+    report = FullSTPAReport.model_validate(data)
+    hazard = next(
+        (item for item in report.hazards if str(item.id) == str(hazard_id)),
+        None,
+    )
+    if hazard is None:
+        raise HTTPException(status_code=404, detail=f"Hazard {hazard_id} was not found.")
+    description = request.description.strip()
+    if not description:
+        raise HTTPException(status_code=422, detail="Hazard description is required.")
+
+    known_loss_ids = {str(loss.id) for loss in report.losses}
+    related_loss_ids = list(dict.fromkeys(map(str, request.related_losses)))
+    unknown_loss_ids = set(related_loss_ids) - known_loss_ids
+    if unknown_loss_ids:
+        raise HTTPException(
+            status_code=422,
+            detail=f"Unknown related loss IDs: {', '.join(sorted(unknown_loss_ids))}",
+        )
+
+    hazard.name = request.name.strip() or None if request.name else None
+    hazard.description = description
+    hazard.affected_component = (
+        request.affected_component.strip() or None
+        if request.affected_component
+        else None
+    )
+    hazard.related_losses = related_loss_ids
+
+    hazard_id = str(hazard.id)
+    for uca in _all_report_ucas(report):
+        matching_refs = [
+            reference for reference in uca.related_hazards
+            if str(reference.id) == hazard_id
+        ]
+        for reference in matching_refs:
+            reference.name = hazard.name
+            reference.description = hazard.description
+        if str(uca.related_hazard_id or "") == hazard_id:
+            uca.related_hazard_description = hazard.description
+            if not matching_refs:
+                uca.related_hazards.append(
+                    HazardReference(
+                        id=hazard.id,
+                        name=hazard.name,
+                        description=hazard.description,
+                    )
+                )
+
+    for item in [*report.safety_constraints, *report.loss_scenarios]:
+        if str(item.related_hazard_id or "") == hazard_id:
+            item.related_hazard_description = hazard.description
+    loss_by_id = {str(loss.id): loss.description for loss in report.losses}
+    for scenario in report.loss_scenarios:
+        if str(scenario.related_hazard_id or "") == hazard_id:
+            scenario.related_loss_ids = related_loss_ids
+            scenario.related_loss_descriptions = [
+                loss_by_id[loss_id] for loss_id in related_loss_ids
+            ]
+
+    updated_report = report.model_dump(mode="json")
+    update_report(report_id, updated_report)
+    return {"report_id": report_id, "report": updated_report}
+
+
 @app.post("/projects/{report_id}/losses")
 def add_loss(report_id: str, request: LossCreateRequest):
     """Add a user-authored loss to a saved report."""
@@ -482,6 +942,45 @@ def add_loss(report_id: str, request: LossCreateRequest):
             description=description,
         )
     )
+    updated_report = report.model_dump(mode="json")
+    update_report(report_id, updated_report)
+    return {"report_id": report_id, "report": updated_report}
+
+
+@app.put("/projects/{report_id}/losses/{loss_id}")
+def update_loss(report_id: str, loss_id: str, request: LossUpdateRequest):
+    """Edit a loss and refresh descriptions embedded in loss scenarios."""
+    data = load_report(report_id)
+    if not data:
+        raise HTTPException(status_code=404, detail="Report not found.")
+
+    report = FullSTPAReport.model_validate(data)
+    loss = next(
+        (item for item in report.losses if str(item.id) == str(loss_id)),
+        None,
+    )
+    if loss is None:
+        raise HTTPException(status_code=404, detail=f"Loss {loss_id} was not found.")
+    description = request.description.strip()
+    if not description:
+        raise HTTPException(status_code=422, detail="Loss description is required.")
+
+    loss.name = request.name.strip() or None if request.name else None
+    loss.description = description
+    loss_descriptions = {str(item.id): item.description for item in report.losses}
+    for scenario in report.loss_scenarios:
+        previous_descriptions = {
+            str(related_id): previous_description
+            for related_id, previous_description in zip(
+                scenario.related_loss_ids,
+                scenario.related_loss_descriptions,
+            )
+        }
+        scenario.related_loss_descriptions = [
+            loss_descriptions.get(str(related_id), previous_descriptions.get(str(related_id), ""))
+            for related_id in scenario.related_loss_ids
+        ]
+
     updated_report = report.model_dump(mode="json")
     update_report(report_id, updated_report)
     return {"report_id": report_id, "report": updated_report}
@@ -583,6 +1082,155 @@ def delete_hazard(report_id: str, hazard_id: str):
         "deleted_uca_ids": sorted(related_uca_ids),
         "report": updated_report,
     }
+
+
+@app.put("/projects/{report_id}/ucas/{uca_id}")
+def update_uca(report_id: str, uca_id: str, request: UcaUpdateRequest):
+    """Edit a UCA and keep its linked constraints and scenarios in sync."""
+    data = load_report(report_id)
+    if not data:
+        raise HTTPException(status_code=404, detail="Report not found.")
+
+    report = FullSTPAReport.model_validate(data)
+    matching_ucas = [
+        item for item in _all_report_ucas(report)
+        if str(item.id) == str(uca_id)
+    ]
+    if not matching_ucas:
+        raise HTTPException(status_code=404, detail=f"UCA {uca_id} was not found.")
+    description = request.description.strip()
+    if not description:
+        raise HTTPException(status_code=422, detail="UCA description is required.")
+
+    action = next(
+        (
+            item
+            for item in report.control_structure.control_actions
+            if str(item.id) == str(request.control_action_id)
+        ),
+        None,
+    )
+    if action is None:
+        raise HTTPException(status_code=422, detail="Select a valid control action.")
+    related_hazard_ids = list(dict.fromkeys(map(str, request.related_hazard_ids)))
+    hazards_by_id = {str(item.id): item for item in report.hazards}
+    unknown_hazard_ids = set(related_hazard_ids) - set(hazards_by_id)
+    if unknown_hazard_ids:
+        raise HTTPException(
+            status_code=422,
+            detail=f"Unknown hazard IDs: {', '.join(sorted(unknown_hazard_ids))}",
+        )
+    phase = next(
+        (
+            item for item in report.control_structure.mission_phases
+            if str(item.id) == str(request.mission_phase_id)
+        ),
+        None,
+    ) if request.mission_phase_id else None
+    if request.mission_phase_id and phase is None:
+        raise HTTPException(status_code=422, detail="Select a valid mission phase.")
+
+    source = next(
+        item for item in report.control_structure.controllers
+        if str(item.id) == str(action.source_controller)
+    )
+    action_target_type = str(
+        getattr(action.target_type, "value", action.target_type)
+    )
+    target_collection = (
+        report.control_structure.controllers
+        if action_target_type == "controller"
+        else report.control_structure.controlled_processes
+    )
+    target = next(
+        item for item in target_collection
+        if str(item.id) == str(action.target_id)
+    )
+    references = [
+        HazardReference(
+            id=hazard.id,
+            name=hazard.name,
+            description=hazard.description,
+        )
+        for hazard in (hazards_by_id[hazard_id] for hazard_id in related_hazard_ids)
+    ]
+    primary_hazard = references[0] if references else None
+    for uca in matching_ucas:
+        if uca.refined_description:
+            uca.refined_description = description
+        else:
+            uca.description = description
+        uca.control_action_id = action.id
+        uca.control_action_name = action.name
+        uca.source_controller_id = source.id
+        uca.source_controller_name = source.name
+        uca.target_type = action.target_type
+        uca.target_id = action.target_id
+        uca.target_name = target.name
+        uca.target_process_id = (
+            action.target_id if action_target_type == "controlled_process" else None
+        )
+        uca.target_process_name = (
+            target.name if action_target_type == "controlled_process" else None
+        )
+        uca.uca_type = request.uca_type
+        uca.priority = request.priority.strip() or "Medium"
+        uca.mission_phase_id = phase.id if phase else None
+        uca.mission_phase_name = phase.name if phase else None
+        uca.related_hazards = references
+        uca.related_hazard_id = primary_hazard.id if primary_hazard else None
+        uca.related_hazard_description = (
+            primary_hazard.description if primary_hazard else None
+        )
+
+    for constraint in report.safety_constraints:
+        if str(constraint.source_uca_id) != str(uca_id):
+            continue
+        constraint.source_uca_description = (
+            matching_ucas[0].refined_description or matching_ucas[0].description
+        )
+        constraint.control_action_id = action.id
+        constraint.control_action_name = action.name
+        constraint.mission_phase_id = phase.id if phase else None
+        constraint.mission_phase_name = phase.name if phase else None
+        constraint.related_hazard_id = primary_hazard.id if primary_hazard else None
+        constraint.related_hazard_description = (
+            primary_hazard.description if primary_hazard else None
+        )
+
+    losses_by_id = {str(item.id): item.description for item in report.losses}
+    for scenario in report.loss_scenarios:
+        if str(scenario.source_uca_id) != str(uca_id):
+            continue
+        scenario.source_uca_description = (
+            matching_ucas[0].refined_description or matching_ucas[0].description
+        )
+        scenario.control_action_id = action.id
+        scenario.control_action_name = action.name
+        scenario.mission_phase_id = phase.id if phase else None
+        scenario.mission_phase_name = phase.name if phase else None
+        scenario.related_hazard_id = primary_hazard.id if primary_hazard else None
+        scenario.related_hazard_description = (
+            primary_hazard.description if primary_hazard else None
+        )
+        related_loss_ids = (
+            [
+                str(loss_id)
+                for loss_id in hazards_by_id[primary_hazard.id].related_losses
+            ]
+            if primary_hazard
+            else []
+        )
+        scenario.related_loss_ids = related_loss_ids
+        scenario.related_loss_descriptions = [
+            losses_by_id[loss_id]
+            for loss_id in related_loss_ids
+            if loss_id in losses_by_id
+        ]
+
+    updated_report = report.model_dump(mode="json")
+    update_report(report_id, updated_report)
+    return {"report_id": report_id, "report": updated_report}
 
 
 @app.post("/projects/{report_id}/control-actions/{control_action_id}/ucas")
@@ -887,13 +1535,68 @@ def generate_loss_scenarios_for_report(
         "report": report,
     }
 
+
+@app.put("/projects/{report_id}/loss-scenarios/{scenario_id}")
+def update_loss_scenario(
+    report_id: str,
+    scenario_id: str,
+    request: LossScenarioUpdateRequest,
+):
+    """Edit a loss scenario, including its user-authored mitigations."""
+    data = load_report(report_id)
+    if not data:
+        raise HTTPException(status_code=404, detail="Report not found.")
+
+    report = FullSTPAReport.model_validate(data)
+    scenario = next(
+        (item for item in report.loss_scenarios if str(item.id) == str(scenario_id)),
+        None,
+    )
+    if scenario is None:
+        raise HTTPException(
+            status_code=404,
+            detail=f"Loss scenario {scenario_id} was not found.",
+        )
+    category = request.scenario_category.strip()
+    description = request.scenario_description.strip()
+    if not category or not description:
+        raise HTTPException(
+            status_code=422,
+            detail="Scenario category and description are required.",
+        )
+
+    scenario.scenario_category = category
+    scenario.scenario_description = description
+    scenario.possible_causes = [
+        item.strip() for item in request.possible_causes if item.strip()
+    ]
+    scenario.suggested_mitigations = [
+        item.strip() for item in request.suggested_mitigations if item.strip()
+    ]
+    scenario.priority = request.priority.strip() or "Medium"
+    scenario.refined_scenario_description = None
+    scenario.refined_possible_causes = None
+    scenario.refined_suggested_mitigations = None
+    scenario.refinement_rationale = None
+
+    report.summary.total_loss_scenarios = len(report.loss_scenarios)
+    updated_report = report.model_dump(mode="json")
+    update_report(report_id, updated_report)
+    return {"report_id": report_id, "report": updated_report}
+
+
+@app.get("/projects")
+def get_saved_projects():
+    return list_reports()
+
+
 @app.get("/projects/{report_id}")
 def get_report(report_id: str):
 
     report = load_report(report_id)
 
     if not report:
-        return {"error": "Report not found"}
+        raise HTTPException(status_code=404, detail="Report not found")
 
     return report
 

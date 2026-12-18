@@ -1,15 +1,24 @@
 export const REVIEW_CHOICES = [
-    { value: "Approved", label: "Correct and useful", color: "green" },
-    { value: "Needs Human Input", label: "Correct but requires human input", color: "orange" },
-    { value: "Rejected", label: "Incorrect", color: "red" },
+    { value: "Approve", label: "Approve", color: "green" },
+    { value: "Requires attention", label: "Requires attention", color: "orange" },
+    { value: "Decline", label: "Decline", color: "red" },
 ];
 
+const LEGACY_REVIEW_LABELS = {
+    Approved: "Approve",
+    "Needs Human Input": "Requires attention",
+    Rejected: "Decline",
+};
+
 export function reviewStatus(uca) {
-    return uca.review_status || "Pending";
+    const status = uca.review_status || "Pending";
+    return LEGACY_REVIEW_LABELS[status] || status;
 }
 
 export function reviewLabel(status) {
-    return REVIEW_CHOICES.find((choice) => choice.value === status)?.label || status;
+    return REVIEW_CHOICES.find((choice) => choice.value === status)?.label
+        || LEGACY_REVIEW_LABELS[status]
+        || status;
 }
 
 export function reviewCounts(ucas) {

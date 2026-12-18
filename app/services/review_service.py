@@ -48,7 +48,15 @@ def update_review_status(
     Updates review status of a specific item.
     """
 
-    valid_statuses = ["Pending", "Approved", "Rejected", "Needs Human Input"]
+    valid_statuses = [
+        "Pending",
+        "Approve",
+        "Requires attention",
+        "Decline",
+        "Approved",
+        "Rejected",
+        "Needs Human Input",
+    ]
 
     if status not in valid_statuses:
         raise ValueError(
@@ -62,8 +70,14 @@ def update_review_status(
             f"Item not found: {item_id}"
         )
 
-    if status == "Needs Human Input" and not isinstance(item, UnsafeControlAction):
-        raise ValueError("Needs Human Input is only available for UCAs")
+    uca_only_statuses = {
+        "Approve",
+        "Requires attention",
+        "Decline",
+        "Needs Human Input",
+    }
+    if status in uca_only_statuses and not isinstance(item, UnsafeControlAction):
+        raise ValueError(f"{status} is only available for UCAs")
 
     items = [item]
     if isinstance(item, UnsafeControlAction):
@@ -92,7 +106,7 @@ def get_review_summary(report: FullSTPAReport):
     summary = {
         "Loss": {"Pending": 0, "Approved": 0, "Rejected": 0},
         "Hazard": {"Pending": 0, "Approved": 0, "Rejected": 0},
-        "UCA": {"Pending": 0, "Approved": 0, "Rejected": 0, "Needs Human Input": 0},
+        "UCA": {"Pending": 0, "Approve": 0, "Requires attention": 0, "Decline": 0},
         "Scenario": {"Pending": 0, "Approved": 0, "Rejected": 0},
     }
 
@@ -103,7 +117,12 @@ def get_review_summary(report: FullSTPAReport):
         summary["Hazard"][hazard.review_status] += 1
 
     for uca in report.unsafe_control_actions:
-        summary["UCA"][uca.review_status] += 1
+        status = {
+            "Approved": "Approve",
+            "Needs Human Input": "Requires attention",
+            "Rejected": "Decline",
+        }.get(uca.review_status, uca.review_status)
+        summary["UCA"][status] += 1
 
     for scenario in report.loss_scenarios:
         summary["Scenario"][scenario.review_status] += 1

@@ -62,11 +62,11 @@ def test_review_updates_duplicate_uca_copies_and_summary():
         unsafe_control_actions=[make_uca("UCA-1"), make_uca("UCA-2")],
         rejected_uca_candidates=[make_uca("UCA-1")],
     )
-    update_review_status(report, "UCA-1", "Needs Human Input", comment="Check")
-    assert report.rejected_uca_candidates[0].review_status == "Needs Human Input"
+    update_review_status(report, "UCA-1", "Requires attention", comment="Check")
+    assert report.rejected_uca_candidates[0].review_status == "Requires attention"
     assert report.rejected_uca_candidates[0].review_comment == "Check"
     assert get_review_summary(report)["UCA"] == {
-        "Pending": 1, "Approved": 0, "Rejected": 0, "Needs Human Input": 1
+        "Pending": 1, "Approve": 0, "Requires attention": 1, "Decline": 0
     }
 
 
@@ -81,7 +81,7 @@ def test_review_endpoint_persists_status_and_refreshes_pending_summary(monkeypat
 
     monkeypatch.setattr(main, "update_report", save)
     client = TestClient(main.app)
-    for status in ("Approved", "Needs Human Input", "Rejected"):
+    for status in ("Approve", "Requires attention", "Decline"):
         response = client.post("/projects/review-item", json={
             "report_id": "report-1",
             "item_id": "UCA-1",
@@ -100,7 +100,7 @@ def test_review_endpoint_reports_invalid_review_and_missing_report(monkeypatch):
     report = make_report(hazards=[Hazard(id="H-1", description="Hazard")])
     monkeypatch.setattr(main, "load_report", lambda report_id: report.model_dump(mode="json"))
     request = ReviewItemRequest(
-        report_id="report-1", item_id="H-1", status="Needs Human Input",
+        report_id="report-1", item_id="H-1", status="Requires attention",
     )
     with pytest.raises(HTTPException) as error:
         main.review_item_by_id(request)

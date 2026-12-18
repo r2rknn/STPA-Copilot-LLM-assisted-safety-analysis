@@ -18,6 +18,8 @@ Important:
 - Observe when control actions are prohibited. If action is prohibited in certain system state, classify it as unsafe.
 - If the issue is about ordering, sequence, or timing, classify it as "Wrong Timing or Order" rather than "Provided".
 - For UCA type provided, consider "when there is no reason" if the control action can cause unsafe condition.
+- Copy each control_action_id exactly from the supplied Control actions list. Never invent or renumber an ID.
+- If no supplied control action supports a candidate, omit that candidate.
 
 Return exactly one JSON object of the form:
 {

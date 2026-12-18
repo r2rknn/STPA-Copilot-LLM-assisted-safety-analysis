@@ -16,3 +16,15 @@ SessionLocal = sessionmaker(
 )
 
 Base = declarative_base()
+
+
+def ensure_database_tables() -> None:
+    """Create any registered SQLAlchemy tables that do not exist yet."""
+    # Import the models after Base is defined so their metadata is registered
+    # before create_all() runs.
+    from app import models  # noqa: F401
+
+    Base.metadata.create_all(bind=engine)
+
+
+ensure_database_tables()

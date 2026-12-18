@@ -24,6 +24,8 @@ Give the application a description of the system and it will attempt to:
 - visualize the control structure,
 - and provide an interface for reviewing the results.
 
+The workflow also supports manual authoring: create a report without running an LLM, edit its control structure as text, and add losses, hazards, UCAs, system and UCA safety constraints, and loss scenarios from the System Overview.
+
 **Important**: this tool does not replace an STPA analyst.
 
 The LLM proposes an analysis. A human reviews it and supplements it.
@@ -41,6 +43,23 @@ The intended workflow is shown below along with application snippet.
 ![Intended workflow](/Figures/LLM%20STPA%20workflow.PNG)
 
 ![Application UI](/Figures/Application_Snippet.PNG)
+
+## Manual authoring
+
+Use **Create project manually** to save a report without calling the LLM. Enter the control structure in the editor beside the system description. Its syntax is one entity per line followed by optional connections:
+
+```text
+C1 "Flight controller" [controller]
+P1 "Engine" [process]
+M1 "Cruise" [phase]
+S1 "Propulsion" [subsystem]
+S1 contains C1, P1
+C1 -> P1 : set thrust, cut thrust / RPM status
+```
+
+Entity types may be omitted and are inferred from connections. A connection is written as `Controller -> Target : control actions / feedback`; separate multiple names with commas. Save the edited text to update a report's control structure. In System Overview, use the manual add forms for losses, hazards, UCAs, system safety constraints, UCA safety constraints, and loss scenarios. Manually entered UCAs and scenarios are stored in the same report collections and review flow as generated artifacts.
+
+The System Overview groups artifacts by the four STPA steps: losses, hazards, system constraints, and mission phases; control structure; UCAs and UCA safety constraints; then loss scenarios and mitigations. Use **Edit** on a loss, hazard, UCA, or loss scenario to update that item and save its changes.
 
 ## Installation
 
@@ -125,14 +144,17 @@ Open the URL printed by Vite in the visual studio/browser (browser not recommend
 
 Runtime settings are read from `.env` in the repository root. Start with
 [`app/.env.example`](app/.env.example), then change only the settings you need.
-Restart the backend after editing `.env`.
+Model selections are read for each LLM request, so model changes take effect
+without restarting the backend. Restart the backend for changes to other
+settings.
 
 ### Ollama and UCA generation
 
 | Variable | Default | Description |
 | --- | --- | --- |
 | `OLLAMA_NATIVE_URL` | `http://127.0.0.1:11434` | Base URL for Ollama's native API. |
-| `OLLAMA_MODEL` | `gemma4:12b` | Model used for analysis, scoring, and PDF extraction. Pull the model with `ollama pull <model>`. PDF extraction has a `gemma4:26b` fallback only when this variable is unset. |
+| `OLLAMA_MODEL` | `gemma4:26b` | Default model used for analysis, scoring, and PDF extraction. Pull the model with `ollama pull <model>`. |
+| `OLLAMA_UCA_MODEL` | `OLLAMA_MODEL` | Optional model used only for LLM UCA candidate generation. Set this to an installed Ollama model to try a smaller model for UCAs while keeping the default model for other stages. Pull it with `ollama pull <model>`. |
 | `OLLAMA_USE_THINKING` | `false` | Default thinking-mode setting for LLM requests that do not specify a mode themselves. Some extraction stages explicitly enable or disable thinking. |
 | `OLLAMA_THINKING_REPEAT_PENALTY` | `1.1` | Repetition penalty for thinking requests made through the shared LLM service; values below `1` are treated as `1`. |
 | `UCA_LLM_TEMPERATURE` | `0.9` | Sampling temperature for LLM UCA candidate generation, clamped to `0`–`2`. |
@@ -143,6 +165,11 @@ Restart the backend after editing `.env`.
 
 The three deterministic-generator limits apply to its fallback path, not to
 LLM-generated candidates.
+
+To use a different model only for UCA candidate generation, set
+`OLLAMA_UCA_MODEL` to an installed Ollama model name (for example,
+`OLLAMA_UCA_MODEL=qwen3:4b`). Leave it unset or empty to use `OLLAMA_MODEL`.
+Pull the model first with `ollama pull <model>`, then restart the backend.
 
 ### Optional analysis stages
 
@@ -217,7 +244,9 @@ combinations of text and diagrams.
 
 The selected LLM extracts a preliminary system description from the document and places the result into the description field for review.
 
-The PDF exctraction can sometimes fail due to max_tokens reached. The thinkin mode in Gemma can use considerably more tokens, and enter thinking loops. As a fallback non-thinking mode will be activated. Thinking mode for different stages can be changed in PDF_exctraction_service file.
+PDF extraction checks whether the selected Ollama model supports vision. A text-only model can still extract embedded PDF text, but page images and diagrams are skipped and this is recorded in the extraction assumptions. Scanned PDFs without embedded text require a vision-capable model or OCR before upload.
+
+PDF extraction can sometimes fail when it reaches its output-token limit. Gemma thinking mode can use considerably more tokens and may enter long reasoning loops, so PDF system-state extraction uses non-thinking mode by default.
 
 **Review this text before generating the STPA.**
 
@@ -333,6 +362,17 @@ The application generates candidates. The engineer gets the final word.
 ### 4.4 Export
 
 The report can be exported to markdown or JSON format. Export includes raw data created, which can be further analysed by AI or human. In future export to SySML v2 format would be nice addition.
+
+### 4.5 Saving and reopening projects
+
+Generated reports are saved in the local SQLite database `stpa.db` in the
+backend's working directory. The project workspace lists saved reports so you
+can reopen an earlier analysis; review updates and other report edits are
+written back to that database. The browser remembers the last opened report,
+but the saved reports themselves are stored on the computer running the
+backend. Use the JSON or Markdown export buttons when you want a separate
+downloadable copy. Keep a backup of `stpa.db` if you need to preserve the
+project library.
 
 ## Troubleshooting
 

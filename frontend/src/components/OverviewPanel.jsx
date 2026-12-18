@@ -1,6 +1,10 @@
-import { useState } from "react";
+import { Fragment, useState } from "react";
 import { getReportUcaCandidates } from "../ucaCandidates";
+import ControlActionUcaPanel from "./ControlActionUcaPanel";
 import GenerateLossScenariosButton from "./GenerateLossScenariosButton";
+import LossHazardEditor from "./LossHazardEditor";
+import LossScenarioEditor from "./LossScenarioEditor";
+import ManualArtifactForm from "./ManualArtifactForm";
 import UcaExplorer from "./UcaExplorer";
 
 export default function OverviewPanel({
@@ -13,6 +17,15 @@ export default function OverviewPanel({
   onDeleteHazard,
     onCreateLoss,
     onDeleteLoss,
+    onUpdateLoss,
+    onUpdateHazard,
+    onUpdateUca,
+    onUpdateLossScenario,
+    onCreateArtifact,
+    onGenerateUcas,
+    generatingActionId,
+    generationErrorActionId,
+    generationError,
     onUpdateReview,
     reviewSaving,
 }) {
@@ -30,6 +43,9 @@ export default function OverviewPanel({
     const [lossDraft, setLossDraft] = useState({ name: "", description: "" });
     const [lossError, setLossError] = useState("");
     const [isSavingLoss, setIsSavingLoss] = useState(false);
+    const [editingLossId, setEditingLossId] = useState(null);
+    const [editingHazardId, setEditingHazardId] = useState(null);
+    const [editingScenarioId, setEditingScenarioId] = useState(null);
 
     async function submitHazard(event) {
         event.preventDefault();
@@ -102,194 +118,46 @@ export default function OverviewPanel({
         }
     }
 
-console.log(
-  report?.control_structure
-);
+const overviewSteps = [
+    {
+        step: "Step 1",
+        title: "Define losses, hazards, constraints, and operating phases",
+        items: [
+            { id: "losses", label: "Losses", count: report?.losses?.length || 0, style: "bg-red-50 text-red-700" },
+            { id: "hazards", label: "Hazards", count: report?.hazards?.length || 0, style: "bg-green-50 text-green-700" },
+            { id: "system_constraints", label: "System constraints", count: report?.system_constraints?.length || 0, style: "bg-cyan-50 text-cyan-700" },
+            { id: "mission_phases", label: "Mission phases", count: report?.control_structure?.mission_phases?.length || 0, style: "bg-orange-50 text-orange-700" },
+        ],
+    },
+    {
+        step: "Step 2",
+        title: "Build the control structure",
+        items: [
+            { id: "controllers", label: "Controllers", count: report?.control_structure?.controllers?.length || 0, style: "bg-blue-50 text-blue-700" },
+            { id: "controlled_processes", label: "Controlled processes", count: report?.control_structure?.controlled_processes?.length || 0, style: "bg-emerald-50 text-emerald-700" },
+            { id: "control_actions", label: "Control actions", count: report?.control_structure?.control_actions?.length || 0, style: "bg-pink-50 text-pink-800" },
+            { id: "feedback", label: "Feedback", count: report?.control_structure?.feedback?.length || 0, style: "bg-indigo-50 text-indigo-700" },
+        ],
+    },
+    {
+        step: "Step 3",
+        title: "Identify unsafe control actions and safety constraints",
+        items: [
+            { id: "unsafe_control_actions", label: "UCAs", count: ucas.length, style: "bg-yellow-50 text-yellow-800" },
+            { id: "safety_constraints", label: "UCA safety constraints", count: report?.safety_constraints?.length || 0, style: "bg-sky-50 text-sky-700" },
+        ],
+    },
+    {
+        step: "Step 4",
+        title: "Identify loss scenarios and mitigations",
+        items: [
+            { id: "loss_scenarios", label: "Loss scenarios & mitigations", count: report?.loss_scenarios?.length || 0, style: "bg-rose-50 text-rose-700" },
+        ],
+    },
+];
 
-
-  return (
-
-    
-
-    <div className="workspace-panel-content">
-
-        <div className="overview-tiles grid grid-cols-2 gap-3 md:grid-cols-3 xl:grid-cols-5">
-            <div
-                onClick={() =>
-                setSelectedOverview(
-                "controllers"
-                )
-                }
-                className="cursor-pointer rounded-2xl bg-blue-50 p-5 transition hover:scale-105">
-
-                <div className="text-sm text-blue-600">
-                    Controllers
-                </div>
-
-                <div className="mt-2 text-3xl font-bold">
-                    {report?.control_structure
-                    ?.controllers?.length || 0}
-                </div>
-            </div>
-
-            <div
-                onClick={() =>
-                    setSelectedOverview(
-                    "controlled_processes"
-                    )
-                }
-                className="cursor-pointer rounded-2xl bg-[#DCFCE7] p-5 transition hover:scale-105">
-                
-                <div className="text-sm text-cyan-700">
-                    Controlled Processes
-                </div>
-
-                <div className="mt-2 text-3xl font-bold">
-                    {report?.control_structure
-                    ?.controlled_processes?.length || 0}
-                </div>
-            </div>
-
-            <div
-                onClick={() =>
-                setSelectedOverview(
-                "mission_phases"
-                )
-                }
-                className="cursor-pointer rounded-2xl bg-orange-50 p-5 transition hover:scale-105">
-            
-                <div className="text-sm text-orange-700">
-                    Operational States / Mission Phases
-                </div>
-
-                <div className="mt-2 text-3xl font-bold">
-                    {report?.control_structure
-                    ?.mission_phases?.length || 0}
-                </div>
-            </div>
-                    
-            <div
-                onClick={() =>
-                    setSelectedOverview(
-                    "control_actions"
-                    )
-                }
-                className="cursor-pointer rounded-2xl bg-[#F2B5C9] p-5 transition hover:scale-105">
-
-                <div className="text-sm text-[#572C3D]">
-                    Control Actions
-                </div>
-
-                <div className="mt-2 text-3xl font-bold">
-                    {report?.control_structure
-                    ?.control_actions?.length || 0}
-                </div>
-            </div>
-
-            <div
-                onClick={() =>
-                    setSelectedOverview(
-                    "feedback"
-                    )
-                }
-                className="cursor-pointer rounded-2xl bg-indigo-50 p-5 transition hover:scale-105">
-
-                <div className="text-sm text-indigo-700">
-                    Feedback
-                </div>
-
-                <div className="mt-2 text-3xl font-bold">
-                    {report?.control_structure
-                    ?.feedback?.length || 0}
-                </div>
-            </div>
-
-            <div
-                onClick={() =>
-                setSelectedOverview(
-                "hazards"
-                )
-                }
-                className="cursor-pointer rounded-2xl bg-green-50 p-5 transition hover:scale-105">
-
-                <div className="text-sm text-green-600">
-                    Hazards
-                </div>
-
-                <div className="mt-2 text-3xl font-bold">
-                    {report?.hazards?.length || 0}
-                </div>
-            </div>
-
-            <div
-                onClick={() =>
-                setSelectedOverview(
-                "losses"
-                )
-                }
-                className="cursor-pointer rounded-2xl bg-red-50 p-5 transition hover:scale-105">
-
-                <div className="text-sm text-red-700">
-                    Losses
-                </div>
-
-                <div className="mt-2 text-3xl font-bold">
-                    {report?.losses?.length || 0}
-                </div>
-            </div>
-
-            <button
-                type="button"
-                onClick={() =>
-                    setSelectedOverview(
-                    "unsafe_control_actions"
-                    )
-                }
-                className="cursor-pointer rounded-2xl bg-yellow-50 p-5 text-left transition hover:scale-105 hover:bg-yellow-100"
-                >
-                <div className="text-sm text-yellow-700">
-                    UCAs and Candidates
-                </div>
-
-                <div className="mt-2 text-3xl font-bold">
-                    {ucas.length}
-                </div>
-            </button>
-
-            
-            <div
-                onClick={() =>
-                    setSelectedOverview("system_constraints")
-                }
-                className="cursor-pointer rounded-2xl bg-cyan-50 p-5 transition hover:scale-105"
-                >
-                <div className="text-sm text-cyan-700">
-                    System Safety Constraints
-                </div>
-
-                <div className="mt-2 text-3xl font-bold">
-                    {report?.system_constraints?.length || 0}
-                </div>
-            </div>
-
-            <div
-                onClick={() =>
-                    setSelectedOverview("loss_scenarios")
-                }
-                className="cursor-pointer rounded-2xl bg-rose-50 p-5 transition hover:scale-105"
-                >
-                <div className="text-sm text-rose-700">
-                    Loss Scenarios
-                </div>
-
-                <div className="mt-2 text-3xl font-bold">
-                    {report?.loss_scenarios?.length || 0}
-                </div>
-            </div>
-        </div>
-
-        {selectedOverview && (
-        <div className="mt-6 rounded-3xl border border-slate-200 bg-slate-50 p-5">
+  const selectedOverviewPanel = selectedOverview ? (
+        <div className="rounded-3xl border border-slate-200 bg-slate-50 p-5">
             <div className="flex items-center justify-between">
                 <h3 className="text-xl font-semibold capitalize">
                     {selectedOverview}
@@ -494,6 +362,15 @@ console.log(
                                 key={loss.id || index}
                                 className="rounded-2xl border border-slate-200 bg-white p-4"
                             >
+                                {editingLossId === loss.id ? (
+                                    <LossHazardEditor
+                                        key={`${reportId}-${loss.id}`}
+                                        type="loss"
+                                        item={loss}
+                                        onSave={(changes) => onUpdateLoss(loss.id, changes)}
+                                        onCancel={() => setEditingLossId(null)}
+                                    />
+                                ) : null}
                                 <div className="flex items-start justify-between gap-4">
                                     <div>
                                         <div className="text-sm text-slate-500">{loss.id}</div>
@@ -502,14 +379,25 @@ console.log(
                                         ) : null}
                                         <div className="mt-1 text-slate-700">{loss.description}</div>
                                     </div>
-                                    <button
-                                        type="button"
-                                        onClick={() => removeLoss(loss)}
-                                        className="shrink-0 rounded-lg border border-red-200 px-3 py-1.5 text-xs font-medium text-red-700 hover:bg-red-50"
-                                        aria-label={`Delete loss ${loss.id}`}
-                                    >
-                                        Delete
-                                    </button>
+                                    <div className="flex shrink-0 gap-2">
+                                        <button
+                                            type="button"
+                                            onClick={() => setEditingLossId(
+                                                editingLossId === loss.id ? null : loss.id
+                                            )}
+                                            className="rounded-lg border border-blue-200 px-3 py-1.5 text-xs font-medium text-blue-700 hover:bg-blue-50"
+                                        >
+                                            {editingLossId === loss.id ? "Close editor" : "Edit"}
+                                        </button>
+                                        <button
+                                            type="button"
+                                            onClick={() => removeLoss(loss)}
+                                            className="rounded-lg border border-red-200 px-3 py-1.5 text-xs font-medium text-red-700 hover:bg-red-50"
+                                            aria-label={`Delete loss ${loss.id}`}
+                                        >
+                                            Delete
+                                        </button>
+                                    </div>
                                 </div>
                             </div>
                         ))}
@@ -633,6 +521,16 @@ console.log(
                             key={hazard.id || index}
                             className="rounded-2xl border border-green-200 bg-white p-4"
                             >
+                            {editingHazardId === hazard.id ? (
+                                <LossHazardEditor
+                                    key={`${reportId}-${hazard.id}`}
+                                    type="hazard"
+                                    item={hazard}
+                                    losses={report?.losses || []}
+                                    onSave={(changes) => onUpdateHazard(hazard.id, changes)}
+                                    onCancel={() => setEditingHazardId(null)}
+                                />
+                            ) : null}
                             <div className="flex items-start justify-between gap-4">
                                 <div>
                                     <div className="text-xs font-semibold text-green-700">
@@ -660,6 +558,15 @@ console.log(
                                     {relatedLosses.length}{" "}
                                     {relatedLosses.length === 1 ? "loss" : "losses"}
                                     </span>
+                                    <button
+                                        type="button"
+                                        onClick={() => setEditingHazardId(
+                                            editingHazardId === hazard.id ? null : hazard.id
+                                        )}
+                                        className="rounded-lg border border-blue-200 px-3 py-1.5 text-xs font-medium text-blue-700 hover:bg-blue-50"
+                                    >
+                                        {editingHazardId === hazard.id ? "Close editor" : "Edit"}
+                                    </button>
                                     <button
                                         type="button"
                                         onClick={() => removeHazard(hazard)}
@@ -906,19 +813,25 @@ console.log(
                     const resolvedTargetType = targetType === "controller" || (!targetType && targetController)
                         ? "Controller"
                         : "Controlled process";
+                    const actionUcas = ucas.filter(
+                        (uca) => String(uca.control_action_id) === String(action.id)
+                    );
 
                     return (
-                    <div
+                    <details
                         key={action.id || index}
                         className="rounded-2xl border border-slate-200 bg-white p-4"
                     >
-
-                        <div className="font-semibold">
-                        {action.name ||
-                            action.control_action_name ||
-                            "Control Action"}
-                        </div>
-                        <div className="mt-3 grid gap-3 sm:grid-cols-2">
+                        <summary className="cursor-pointer font-semibold text-slate-900">
+                            {action.name ||
+                                action.control_action_name ||
+                                "Control Action"}
+                            <span className="ml-2 text-sm font-normal text-slate-500">
+                                ({actionUcas.length} UCAs)
+                            </span>
+                        </summary>
+                        <div className="mt-4 border-t border-slate-100 pt-4">
+                            <div className="grid gap-3 sm:grid-cols-2">
                             <div>
                                 <div className="text-xs font-medium text-slate-500">
                                     Source controller
@@ -935,18 +848,42 @@ console.log(
                                     {targetEntity?.name || targetId || "Not specified"}
                                 </div>
                             </div>
+                            </div>
+                            <ControlActionUcaPanel
+                                controlAction={action}
+                                ucas={actionUcas}
+                                isGenerating={generatingActionId === String(action.id)}
+                                error={
+                                    generationErrorActionId === String(action.id)
+                                        ? generationError
+                                        : ""
+                                }
+                                onGenerate={(regenerate) =>
+                                    onGenerateUcas?.(action.id, regenerate)
+                                }
+                                onReportUpdated={onReportUpdated}
+                            />
                         </div>
-
-                    </div>
+                    </details>
                     );
                     })}
 
                 {selectedOverview === "unsafe_control_actions" && (
-                    <UcaExplorer ucas={ucas} onUpdateReview={onUpdateReview} reviewSaving={reviewSaving} />
+                    <div className="space-y-4">
+                        <ManualArtifactForm artifactType="uca" report={report} onCreate={onCreateArtifact} />
+                        <UcaExplorer
+                            ucas={ucas}
+                            report={report}
+                            onUpdateReview={onUpdateReview}
+                            onUpdateUca={onUpdateUca}
+                            reviewSaving={reviewSaving}
+                        />
+                    </div>
                     )}
 
                 {selectedOverview === "system_constraints" && (
                     <div className="space-y-3">
+                        <ManualArtifactForm artifactType="system_constraint" report={report} onCreate={onCreateArtifact} />
                         {(report?.system_constraints || []).length === 0 ? (
                             <div className="rounded-2xl bg-white p-4 text-sm text-slate-500">
                                 No system safety constraints are available.
@@ -979,6 +916,34 @@ console.log(
                     </div>
                 )}
 
+                {selectedOverview === "safety_constraints" && (
+                    <div className="space-y-3">
+                        <ManualArtifactForm artifactType="safety_constraint" report={report} onCreate={onCreateArtifact} />
+                        {(report?.safety_constraints || []).length === 0 ? (
+                            <div className="rounded-2xl bg-white p-4 text-sm text-slate-500">
+                                No UCA safety constraints are available.
+                            </div>
+                        ) : (
+                            (report?.safety_constraints || []).map((constraint, index) => (
+                                <div key={constraint.id || index} className="rounded-2xl border border-sky-200 bg-white p-4">
+                                    <div className="text-xs font-semibold text-sky-700">{constraint.id || `SC-${index + 1}`}</div>
+                                    <p className="mt-2 text-sm font-medium text-slate-900">
+                                        {constraint.refined_constraint_text || constraint.constraint_text}
+                                    </p>
+                                    <div className="mt-3 text-sm text-slate-600">
+                                        Source UCA: {constraint.source_uca_id}
+                                    </div>
+                                    {constraint.rationale || constraint.refined_rationale ? (
+                                        <p className="mt-2 text-sm text-slate-600">
+                                            {constraint.refined_rationale || constraint.rationale}
+                                        </p>
+                                    ) : null}
+                                </div>
+                            ))
+                        )}
+                    </div>
+                )}
+
                 {selectedOverview === "loss_scenarios" && (
 
                     <div className="space-y-3">
@@ -996,6 +961,7 @@ console.log(
                                 onReportUpdated={onReportUpdated}
                             />
                         </div>
+                        <ManualArtifactForm artifactType="loss_scenario" report={report} onCreate={onCreateArtifact} />
 
                         {(report?.loss_scenarios || []).length === 0 ? (
 
@@ -1053,11 +1019,33 @@ console.log(
 
                                     </div>
 
-                                    <span className="shrink-0 rounded-full bg-rose-100 px-3 py-1 text-xs font-medium text-rose-700">
-                                    {scenario.priority || "Medium"}
-                                    </span>
+                                    <div className="flex items-center gap-2">
+                                        <span className="shrink-0 rounded-full bg-rose-100 px-3 py-1 text-xs font-medium text-rose-700">
+                                        {scenario.priority || "Medium"}
+                                        </span>
+                                        <button
+                                            type="button"
+                                            onClick={() => setEditingScenarioId(
+                                                editingScenarioId === scenario.id ? null : scenario.id
+                                            )}
+                                            className="rounded-lg border border-blue-200 px-3 py-1.5 text-xs font-medium text-blue-700 hover:bg-blue-50"
+                                        >
+                                            {editingScenarioId === scenario.id ? "Close editor" : "Edit"}
+                                        </button>
+                                    </div>
 
                                 </div>
+
+                                {editingScenarioId === scenario.id ? (
+                                    <div className="mt-4">
+                                        <LossScenarioEditor
+                                            key={`${reportId}-${scenario.id}`}
+                                            scenario={scenario}
+                                            onSave={(changes) => onUpdateLossScenario(scenario.id, changes)}
+                                            onCancel={() => setEditingScenarioId(null)}
+                                        />
+                                    </div>
+                                ) : null}
 
                                 <div className="mt-3 rounded-xl bg-rose-50 p-4">
 
@@ -1346,7 +1334,47 @@ console.log(
                 )}
             </div>
         </div>
-        )}
+  ) : null;
+
+  return (
+
+    
+
+    <div className="workspace-panel-content">
+
+        <div className="space-y-5">
+            {overviewSteps.map((step) => (
+                <Fragment key={step.step}>
+                <section className="rounded-2xl border border-slate-200 bg-white p-4">
+                    <div className="mb-3 flex flex-wrap items-baseline gap-x-3 gap-y-1">
+                        <h3 className="text-base font-bold text-slate-900">{step.step}</h3>
+                        <p className="text-sm text-slate-600">{step.title}</p>
+                    </div>
+                    <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 xl:grid-cols-4">
+                        {step.items.map((item) => (
+                            <button
+                                key={item.id}
+                                type="button"
+                                aria-pressed={selectedOverview === item.id}
+                                onClick={() => setSelectedOverview(item.id)}
+                                className={`rounded-xl p-4 text-left transition hover:brightness-95 ${item.style} ${
+                                    selectedOverview === item.id ? "ring-2 ring-blue-500" : ""
+                                }`}
+                            >
+                                <span className="block text-sm font-medium">{item.label}</span>
+                                <span className="mt-1 block text-2xl font-bold">{item.count}</span>
+                            </button>
+                        ))}
+                    </div>
+                </section>
+                {step.items.some((item) => item.id === selectedOverview)
+                    ? selectedOverviewPanel
+                    : null}
+                </Fragment>
+            ))}
+        </div>
+
+
     </div>
   );
 }

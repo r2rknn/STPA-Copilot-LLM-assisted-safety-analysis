@@ -1,0 +1,190 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>STPA control structure from text</title>
+<style>
+:root{--bg:#fbfbfa;--fg:#16181c;--mut:#666c75;--line:#d9dbde;--red:#d62828;--blue:#2f4bd8;--bad:#b3261e;
+ box-sizing:border-box;padding-top:env(safe-area-inset-top,0px);padding-bottom:env(safe-area-inset-bottom,0px)}
+@media (prefers-color-scheme:dark){:root:not([data-theme="light"]){--bg:#15171b;--fg:#eceef1;--mut:#9aa0a8;--line:#2d3138;--red:#ff6b6b;--blue:#8aa0ff;--bad:#ff8a80}}
+:root[data-theme="dark"]{--bg:#15171b;--fg:#eceef1;--mut:#9aa0a8;--line:#2d3138;--red:#ff6b6b;--blue:#8aa0ff;--bad:#ff8a80}
+html{scroll-padding-top:env(safe-area-inset-top,0px)}
+*{box-sizing:border-box}
+body{margin:0;background:var(--bg);color:var(--fg);font:15px/1.5 system-ui,-apple-system,"Segoe UI",sans-serif}
+main{display:grid;grid-template-columns:minmax(260px,340px) 1fr;gap:20px;padding:20px;max-width:1400px;margin:auto}
+@media (max-width:760px){main{grid-template-columns:1fr}}
+h1{font-size:18px;margin:0 0 4px}
+p{margin:0 0 10px;color:var(--mut);font-size:13px}
+textarea{width:100%;height:340px;resize:vertical;background:transparent;color:var(--fg);border:1px solid var(--line);border-radius:6px;padding:10px;font:13px/1.55 ui-monospace,Menlo,Consolas,monospace}
+textarea:focus-visible{outline:2px solid var(--blue);outline-offset:1px}
+#status{font-size:13px;margin-top:8px;color:var(--mut)}
+#status.bad{color:var(--bad)}
+button{margin-top:10px;padding:7px 12px;border:1px solid var(--line);border-radius:6px;background:transparent;color:var(--fg);font:inherit;cursor:pointer}
+button:disabled{opacity:.5;cursor:not-allowed}
+#out{overflow-x:auto;border:1px solid var(--line);border-radius:6px;padding:12px;min-height:200px}
+svg{display:block;margin:auto}
+svg text{fill:var(--fg);font:12px system-ui,sans-serif}
+.box{fill:none;stroke:var(--fg);stroke-width:3}
+.ca{stroke:var(--red);stroke-width:1.8;fill:none}.fb{stroke:var(--blue);stroke-width:1.8;fill:none}
+.ca-t{fill:var(--red)!important}.fb-t{fill:var(--blue)!important}
+code{font:12px ui-monospace,Menlo,monospace}
+</style>
+</head>
+<body>
+<main>
+<section>
+<h1>STPA control structure from text</h1>
+<p>One line per interaction: <code>Upper -&gt; Lower : control actions / feedback</code>. Optional name line: <code>Id "Label"</code>. Levels follow the connections; lines stay vertical and boxes grow to fit.</p>
+<textarea id="src" spellcheck="false" aria-label="Diagram source"></textarea>
+<div id="status" role="status"></div>
+<button id="export" type="button" disabled>Export SVG</button>
+</section>
+<div id="out"></div>
+</main>
+<script>
+const SRC=`
+A "Top controller"
+B "Middle controller"
+C "Controlled process"
+A -> B : set point, mode / status
+B -> C : actuate / measurement
+A -> C : override / alarm`;
+const BH=54,PAD=16,G=24,SEP=34,LANE=14,M=24,CW=6.6;
+const tw=s=>s.length*CW;
+
+function parse(src){
+  const nodes=new Map(),links=[];
+  const node=id=>{if(!nodes.has(id))nodes.set(id,{id,label:id});return nodes.get(id)};
+  for(let line of src.split('\n')){
+    line=line.replace(/#.*/,'').trim();if(!line)continue;let m;
+    if(m=line.match(/^(\w+)\s*->\s*(\w+)\s*(?::(.*))?$/)){
+      const parts=(m[3]||'').split('/').map(s=>s.split(',').map(t=>t.trim()).filter(Boolean));
+      node(m[1]);node(m[2]);links.push({from:m[1],to:m[2],ca:parts[0]||[],fb:parts[1]||[]});
+    }else if(m=line.match(/^(\w+)\s+"([^"]*)"$/))node(m[1]).label=m[2];
+    else throw new Error('Cannot parse line: '+line);
+  }
+  if(!nodes.size)throw new Error('Nothing to draw yet.');
+  return{nodes,links};
+}
+
+function solve(n,cons){ // longest path on difference constraints x[a] >= x[b] + c
+  const x=new Array(n).fill(0);
+  for(let it=0;it<=n+1;it++){
+    let ch=false;
+    for(const[a,b,c]of cons)if(x[a]<x[b]+c-1e-9){x[a]=x[b]+c;ch=true}
+    if(!ch)return x;
+  }
+  return null;
+}
+
+function layout({nodes,links}){
+  const ids=[...nodes.keys()],lvl={};ids.forEach(i=>lvl[i]=0);
+  for(let p=0;p<=ids.length+1;p++){
+    let ch=false;
+    for(const l of links)if(lvl[l.to]<lvl[l.from]+1){lvl[l.to]=lvl[l.from]+1;ch=true}
+    if(!ch)break;
+    if(p>ids.length)throw new Error('Control actions form a cycle; the control structure must be hierarchical.');
+  }
+  const items=[],idx={};
+  for(const n of nodes.values()){idx[n.id]=items.length;items.push({real:true,id:n.id,label:n.label,layer:lvl[n.id],w:Math.max(110,tw(n.label)+32)})}
+  links.forEach((l,li)=>{
+    l.i=li;
+    l.Lw=l.ca.length?Math.max(...l.ca.map(tw))+8:4;
+    l.Rw=l.fb.length?Math.max(...l.fb.map(tw))+8:4;
+    l.chain=[idx[l.from]];
+    for(let k=lvl[l.from]+1;k<lvl[l.to];k++){items.push({real:false,layer:k,link:li});l.chain.push(items.length-1)}
+    l.chain.push(idx[l.to]);
+  });
+  const H=Math.max(...items.map(i=>i.layer))+1,nI=items.length;
+  const segs=[];
+  links.forEach(l=>{for(let k=0;k+1<l.chain.length;k++)segs.push({up:l.chain[k],lo:l.chain[k+1],l:l.i,gap:items[l.chain[k]].layer})});
+  const base=Array.from({length:H},(_,k)=>items.map((it,i)=>i).filter(i=>items[i].layer===k));
+  const Lv=i=>2*i,Rv=i=>2*i+1,P=i=>2*nI+i;
+
+  function attempt(order){
+    const pos={};order.forEach(L=>L.forEach((it,i)=>pos[it]=i));
+    const cons=[];
+    items.forEach((it,i)=>{if(it.real)cons.push([Rv(i),Lv(i),it.w])});
+    links.forEach(l=>l.chain.forEach(i=>{
+      const real=items[i].real;
+      cons.push([P(l.i),Lv(i),real?PAD:l.Lw]);
+      cons.push([Rv(i),P(l.i),G+(real?PAD:l.Rw)]);
+    }));
+    order.forEach(L=>{for(let k=0;k+1<L.length;k++)cons.push([Lv(L[k+1]),Rv(L[k]),SEP])});
+    for(let g=0;g<H-1;g++){
+      const s=segs.filter(q=>q.gap===g).sort((a,b)=>pos[a.up]-pos[b.up]||pos[a.lo]-pos[b.lo]);
+      for(let k=0;k+1<s.length;k++)cons.push([P(s[k+1].l),P(s[k].l),G+links[s[k].l].Rw+links[s[k+1].l].Lw+LANE]);
+    }
+    const x=solve(2*nI+links.length,cons);
+    if(!x)return null;
+    let width=0;items.forEach((_,i)=>width=Math.max(width,x[Rv(i)]));
+    return{x,width};
+  }
+
+  let seed=7;const rnd=()=>{seed=(seed*1664525+1013904223)>>>0;return seed/4294967296};
+  const shuffle=a=>{for(let i=a.length-1;i>0;i--){const j=Math.floor(rnd()*(i+1));[a[i],a[j]]=[a[j],a[i]]}return a};
+  let best=attempt(base),tries=1;
+  if(best)best.order=base;
+  for(let t=0;t<400;t++){
+    const o=base.map(L=>shuffle(L.slice()));tries++;
+    const r=attempt(o);
+    if(r&&(!best||r.width<best.width-0.5)){best=r;best.order=o}
+  }
+  if(!best)throw new Error('No layout with strictly vertical lines exists for this structure (links would have to cross). Simplify or split the diagram.');
+  return{items,links,lvl,best,H,tries,Lv,Rv,P};
+}
+
+function render(L){
+  const{items,links,best,H,Lv,Rv,P}=L,x=best.x;
+  const lines=Math.max(1,...links.map(l=>Math.max(l.ca.length,l.fb.length)));
+  const GAP=Math.max(72,34+16*lines);
+  const yTop=k=>M+k*(BH+GAP);
+  const W=best.width+4*M,Ht=2*M+H*BH+(H-1)*GAP;
+  let s=`<svg xmlns="http://www.w3.org/2000/svg" width="${W}" height="${Ht}" viewBox="${-M*3} ${-M} ${W} ${Ht}" role="img" aria-label="STPA control structure">
+<defs><marker id="ar" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="9" markerHeight="9" orient="auto"><path d="M1 1L9 5L1 9" fill="none" stroke="var(--red)" stroke-width="1.6"/></marker>
+<marker id="ab" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="9" markerHeight="9" orient="auto"><path d="M1 1L9 5L1 9" fill="none" stroke="var(--blue)" stroke-width="1.6"/></marker></defs>`;
+  items.forEach((it,i)=>{if(!it.real)return;
+    const y=yTop(it.layer)-M;
+    s+=`<rect class="box" x="${x[Lv(i)]}" y="${y}" width="${x[Rv(i)]-x[Lv(i)]}" height="${BH}" rx="16"/>
+<text x="${(x[Lv(i)]+x[Rv(i)])/2}" y="${y+BH/2+4}" text-anchor="middle">${esc(it.label)}</text>`;
+  });
+  links.forEach(l=>{
+    const a=l.chain[0],b=l.chain[l.chain.length-1],px=x[P(l.i)];
+    const y1=yTop(items[a].layer)-M+BH,y2=yTop(items[b].layer)-M;
+    s+=`<line class="ca" x1="${px}" y1="${y1}" x2="${px}" y2="${y2}" marker-end="url(#ar)"/>
+<line class="fb" x1="${px+G}" y1="${y2}" x2="${px+G}" y2="${y1}" marker-end="url(#ab)"/>`;
+    l.ca.forEach((t,k)=>s+=`<text class="ca-t" x="${px-6}" y="${y1+22+k*16}" text-anchor="end">${esc(t)}</text>`);
+    l.fb.forEach((t,k)=>s+=`<text class="fb-t" x="${px+G+6}" y="${y1+22+k*16}">${esc(t)}</text>`);
+  });
+  return s+'</svg>';
+}
+const esc=t=>t.replace(/[&<>]/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;'}[c]));
+
+const src=document.getElementById('src'),out=document.getElementById('out'),st=document.getElementById('status');
+const exportButton=document.getElementById('export');
+function run(){
+  try{
+    const L=layout(parse(src.value));
+    out.innerHTML=render(L);
+    exportButton.disabled=false;
+    st.className='';st.textContent=`${L.H} levels, ${Math.round(L.best.width)} px wide, ${L.tries} orderings tried.`;
+  }catch(e){exportButton.disabled=true;st.className='bad';st.textContent=e.message}
+}
+exportButton.addEventListener('click',()=>{
+  const rendered=out.querySelector('svg');
+  if(!rendered)return;
+  const svg=rendered.cloneNode(true),colors=getComputedStyle(document.documentElement);
+  const fg=colors.getPropertyValue('--fg').trim(),red=colors.getPropertyValue('--red').trim(),blue=colors.getPropertyValue('--blue').trim();
+  const style=document.createElementNS('http://www.w3.org/2000/svg','style');
+  style.textContent=`text{fill:${fg};font:12px system-ui,sans-serif}.box{fill:none;stroke:${fg};stroke-width:3}.ca{stroke:${red};stroke-width:1.8;fill:none}.fb{stroke:${blue};stroke-width:1.8;fill:none}.ca-t{fill:${red}}.fb-t{fill:${blue}}#ar path{stroke:${red}}#ab path{stroke:${blue}}`;
+  svg.appendChild(style);
+  const blob=new Blob([new XMLSerializer().serializeToString(svg)],{type:'image/svg+xml;charset=utf-8'});
+  const url=URL.createObjectURL(blob),link=document.createElement('a');
+  link.href=url;link.download='control-structure.svg';document.body.appendChild(link);link.click();link.remove();
+  setTimeout(()=>URL.revokeObjectURL(url),1000);
+});
+src.value=SRC;src.addEventListener('input',run);run();
+</script>
+</body>
+</html>

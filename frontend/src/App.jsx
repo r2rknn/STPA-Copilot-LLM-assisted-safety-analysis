@@ -6,6 +6,12 @@ import ProjectSummaryCard from "./components/ProjectSummaryCard";
 import PdfUpload from "./components/PdfUpload";
 import ExportButtons from "./components/ExportButtons";
 import {
+  formatControlStructureText,
+  parseControlStructureText,
+} from "./controlStructureText";
+import {
+  createManualArtifact,
+  createManualProject,
   extractControlStructure,
   generateFullAnalysis,
   generateUcasForControlAction,
@@ -14,7 +20,13 @@ import {
   createLoss,
   deleteLoss,
   loadReport,
+  listProjects,
   updateReview,
+  updateControlStructure,
+  updateHazard,
+  updateLoss,
+  updateLossScenario,
+  updateUca,
 } from "./api/stpaApi";
 
 export default function STPAFrontendStarter() {
@@ -22,25 +34,101 @@ export default function STPAFrontendStarter() {
   const [selectedOverview, setSelectedOverview] = useState(null);
   const [projectName, setProjectName] = useState("");
   const [systemDescription, setSystemDescription] = useState("");
+  const [controlStructureText, setControlStructureText] = useState("");
   const [isExtracting, setIsExtracting] = useState(false);
   const [isGeneratingFull, setIsGeneratingFull] = useState(false);
+  const [isCreatingManualProject, setIsCreatingManualProject] = useState(false);
+  const [isSavingControlStructure, setIsSavingControlStructure] = useState(false);
   const [generatingActionId, setGeneratingActionId] = useState(null);
+  const [generationErrorActionId, setGenerationErrorActionId] = useState(null);
   const [generationError, setGenerationError] = useState("");
   const [reportId, setReportId] = useState(null);
   const [reviewSaving, setReviewSaving] = useState(false);
+  const [savedProjects, setSavedProjects] = useState([]);
+  const [projectsLoading, setProjectsLoading] = useState(true);
+  const [projectLoading, setProjectLoading] = useState(false);
+  const [projectLoadError, setProjectLoadError] = useState("");
 
   useEffect(() => {
-    const savedReportId = localStorage.getItem("stpa_report_id");
-    if (!savedReportId) return;
-    setReportId(savedReportId);
-    loadReport(savedReportId)
-      .then((data) => {
+    let active = true;
+
+    async function initializeProjects() {
+      try {
+        const projects = await listProjects();
+        if (!active) return;
+        setSavedProjects(projects);
+
+        const rememberedReportId = localStorage.getItem("stpa_report_id");
+        if (!rememberedReportId) return;
+
+        if (!projects.some((project) => project.report_id === rememberedReportId)) {
+          localStorage.removeItem("stpa_report_id");
+          return;
+        }
+
+        const data = await loadReport(rememberedReportId);
+        if (!active) return;
+        setReportId(rememberedReportId);
         setReport(data);
         setProjectName(data.project_name || "");
         setSystemDescription(data.system_description || "");
-      })
-      .catch((error) => console.error("Failed to load saved report", error));
+        setControlStructureText(formatControlStructureText(data.control_structure));
+      } catch (error) {
+        if (!active) return;
+        setProjectLoadError(error.message);
+        console.error("Failed to load saved projects", error);
+      } finally {
+        if (active) setProjectsLoading(false);
+      }
+    }
+
+    initializeProjects();
+    return () => {
+      active = false;
+    };
   }, []);
+
+  async function refreshSavedProjects() {
+    try {
+      const projects = await listProjects();
+      setSavedProjects(projects);
+      setProjectLoadError("");
+    } catch (error) {
+      setProjectLoadError(`Could not refresh saved projects: ${error.message}`);
+      console.error("Failed to refresh saved projects", error);
+    }
+  }
+
+  async function selectSavedProject(selectedReportId) {
+    setProjectLoadError("");
+    if (!selectedReportId) {
+      localStorage.removeItem("stpa_report_id");
+      setReportId(null);
+      setReport(null);
+      setProjectName("");
+      setSystemDescription("");
+      setControlStructureText("");
+      setSelectedOverview(null);
+      return;
+    }
+
+    setProjectLoading(true);
+    try {
+      const data = await loadReport(selectedReportId);
+      setReportId(selectedReportId);
+      localStorage.setItem("stpa_report_id", selectedReportId);
+      setReport(data);
+      setProjectName(data.project_name || "");
+      setSystemDescription(data.system_description || "");
+      setControlStructureText(formatControlStructureText(data.control_structure));
+      setSelectedOverview(null);
+    } catch (error) {
+      setProjectLoadError(`Could not open project: ${error.message}`);
+      console.error("Failed to open saved project", error);
+    } finally {
+      setProjectLoading(false);
+    }
+  }
 
   async function extractStructure() {
     setIsExtracting(true);
@@ -54,6 +142,8 @@ export default function STPAFrontendStarter() {
       setReportId(data.report_id);
       localStorage.setItem("stpa_report_id", data.report_id);
       setReport(data.report);
+      setControlStructureText(formatControlStructureText(data.report.control_structure));
+      await refreshSavedProjects();
     } catch (error) {
       setGenerationError(error.message);
       console.error("Control-structure extraction failed", error);
@@ -76,6 +166,8 @@ export default function STPAFrontendStarter() {
       setReportId(data.report_id);
       localStorage.setItem("stpa_report_id", data.report_id);
       setReport(data.report);
+      setControlStructureText(formatControlStructureText(data.report.control_structure));
+      await refreshSavedProjects();
     } catch (error) {
       setGenerationError(error.message);
       console.error("Full report generation failed", error);
@@ -90,7 +182,8 @@ async function generateUcas(
 ) {
   if (!reportId) return;
 
-  setGeneratingActionId(controlActionId);
+  setGeneratingActionId(String(controlActionId));
+  setGenerationErrorActionId(null);
   setGenerationError("");
 
   try {
@@ -102,7 +195,9 @@ async function generateUcas(
       );
 
     setReport(data.report);
+    setGenerationErrorActionId(null);
   } catch (error) {
+    setGenerationErrorActionId(String(controlActionId));
     setGenerationError(
       error.message ||
         "UCA generation failed."
@@ -117,6 +212,54 @@ async function generateUcas(
   }
 }
 
+  async function createProjectManually() {
+    setIsCreatingManualProject(true);
+    setGenerationError("");
+    try {
+      const data = await createManualProject({
+        project: {
+          id: crypto.randomUUID(),
+          name: projectName.trim(),
+          system_description: systemDescription.trim(),
+        },
+        control_structure: parseControlStructureText(controlStructureText),
+      });
+      setReportId(data.report_id);
+      localStorage.setItem("stpa_report_id", data.report_id);
+      setReport(data.report);
+      setControlStructureText(formatControlStructureText(data.report.control_structure));
+      await refreshSavedProjects();
+    } catch (error) {
+      setGenerationError(error.message);
+      console.error("Manual project creation failed", error);
+    } finally {
+      setIsCreatingManualProject(false);
+    }
+  }
+
+  async function saveControlStructure() {
+    if (!reportId) return;
+    setIsSavingControlStructure(true);
+    setGenerationError("");
+    try {
+      const structure = parseControlStructureText(controlStructureText);
+      const data = await updateControlStructure(reportId, structure);
+      setReport(data.report);
+      setControlStructureText(formatControlStructureText(data.report.control_structure));
+    } catch (error) {
+      setGenerationError(error.message);
+      console.error("Control-structure update failed", error);
+    } finally {
+      setIsSavingControlStructure(false);
+    }
+  }
+
+  async function addManualArtifact(type, artifact) {
+    if (!reportId) throw new Error("Save or generate a report before adding artifacts.");
+    const data = await createManualArtifact(reportId, type, artifact);
+    setReport(data.report);
+  }
+
 
   async function updateReviewStatus(itemId, status, comment) {
     if (!reportId) throw new Error("Save or generate a report before reviewing UCAs.");
@@ -126,7 +269,7 @@ async function generateUcas(
         report_id: reportId,
         item_id: itemId,
         status,
-        reviewer: "Eero",
+        reviewer: "Arttu",
         comment: comment.trim(),
       });
       setReport(data.report);
@@ -156,6 +299,30 @@ async function generateUcas(
   async function removeReportLoss(lossId) {
     if (!reportId) throw new Error("No saved report is loaded.");
     const data = await deleteLoss(reportId, lossId);
+    setReport(data.report);
+  }
+
+  async function editReportLoss(lossId, loss) {
+    if (!reportId) throw new Error("No saved report is loaded.");
+    const data = await updateLoss(reportId, lossId, loss);
+    setReport(data.report);
+  }
+
+  async function editReportHazard(hazardId, hazard) {
+    if (!reportId) throw new Error("No saved report is loaded.");
+    const data = await updateHazard(reportId, hazardId, hazard);
+    setReport(data.report);
+  }
+
+  async function editReportUca(ucaId, uca) {
+    if (!reportId) throw new Error("No saved report is loaded.");
+    const data = await updateUca(reportId, ucaId, uca);
+    setReport(data.report);
+  }
+
+  async function editReportLossScenario(scenarioId, scenario) {
+    if (!reportId) throw new Error("No saved report is loaded.");
+    const data = await updateLossScenario(reportId, scenarioId, scenario);
     setReport(data.report);
   }
 
@@ -190,11 +357,41 @@ async function generateUcas(
               <h2 id="project-panel-title">Project workspace</h2>
               <span>02 / Define</span>
             </div>
+          <div className="workspace-panel-content border-b border-slate-200">
+            <label htmlFor="saved-project-select" className="block text-sm font-medium text-slate-700">
+              Open a saved project
+            </label>
+            <select
+              id="saved-project-select"
+              value={reportId || ""}
+              onChange={(event) => selectSavedProject(event.target.value)}
+              disabled={projectsLoading || projectLoading}
+              className="mt-2 w-full rounded-xl border border-slate-300 bg-white px-3 py-2 text-sm"
+            >
+              <option value="">
+                {projectsLoading ? "Loading saved projects..." : "New project"}
+              </option>
+              {savedProjects.map((project) => (
+                <option key={project.report_id} value={project.report_id}>
+                  {project.project_name || "Untitled project"} ({project.report_id.slice(0, 8)})
+                </option>
+              ))}
+            </select>
+            {projectLoadError ? (
+              <p className="mt-2 text-sm text-red-700" role="alert">{projectLoadError}</p>
+            ) : null}
+          </div>
           <GenerateForm
             projectName={projectName}
             setProjectName={setProjectName}
             systemDescription={systemDescription}
             setSystemDescription={setSystemDescription}
+            controlStructureText={controlStructureText}
+            setControlStructureText={setControlStructureText}
+            onCreateManualProject={createProjectManually}
+            onSaveControlStructure={saveControlStructure}
+            isCreatingManualProject={isCreatingManualProject}
+            isSavingControlStructure={isSavingControlStructure}
             extractControlStructure={extractStructure}
             isExtracting={isExtracting}
             generateFullReport={generateFullReport}
@@ -258,6 +455,15 @@ async function generateUcas(
             onDeleteHazard={removeReportHazard}
             onCreateLoss={addReportLoss}
             onDeleteLoss={removeReportLoss}
+            onUpdateLoss={editReportLoss}
+            onUpdateHazard={editReportHazard}
+            onUpdateUca={editReportUca}
+            onUpdateLossScenario={editReportLossScenario}
+            onCreateArtifact={addManualArtifact}
+            onGenerateUcas={generateUcas}
+            generatingActionId={generatingActionId}
+            generationErrorActionId={generationErrorActionId}
+            generationError={generationError}
             onUpdateReview={updateReviewStatus}
             reviewSaving={reviewSaving}
           />

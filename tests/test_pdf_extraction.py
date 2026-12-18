@@ -31,13 +31,12 @@ class StreamResponse:
             yield json.dumps(chunk)
 
 
-def test_system_states_and_control_actions_use_thinking_and_retry_when_empty(monkeypatch):
+def test_system_states_and_control_actions_use_non_thinking_mode(monkeypatch):
     requests = []
     responses = iter([
         {"controllers": []},
         {"controlled_processes": []},
         {"feedback": []},
-        None,
         {"system_states": [{"name": "Vehicle moving"}]},
         {"control_actions": []},
         {"brief_explanation": "A vehicle can move or remain stationary."},
@@ -55,7 +54,16 @@ def test_system_states_and_control_actions_use_thinking_and_retry_when_empty(mon
 
     monkeypatch.setattr(pdf_extraction_service.requests, "post", post)
     monkeypatch.setattr(pdf_extraction_service, "extract_pdf_text", lambda _: "PDF text")
-    monkeypatch.setattr(pdf_extraction_service, "render_pdf_pages", lambda _: [])
+    monkeypatch.setattr(
+        pdf_extraction_service,
+        "model_supports_vision",
+        lambda model_name: False,
+    )
+    monkeypatch.setattr(
+        pdf_extraction_service,
+        "render_pdf_pages",
+        lambda _: pytest.fail("Text-only models should not render PDF images."),
+    )
 
     result = pdf_extraction_service.extract_system_from_pdf(b"PDF")
 
@@ -63,13 +71,18 @@ def test_system_states_and_control_actions_use_thinking_and_retry_when_empty(mon
         request for request in requests
         if request["messages"][0]["content"] == PDF_SYSTEM_STATES_PROMPT
     ]
-    assert [request["think"] for request in state_requests] == [True, False]
+    assert [request["think"] for request in state_requests] == [False]
     assert all(
         request["options"]["num_predict"]
         == pdf_extraction_service.SYSTEM_STATES_OUTPUT_TOKENS
         for request in state_requests
     )
     assert result["system_states"] == [{"name": "Vehicle moving"}]
+    assert any("page images were not analyzed" in note for note in result["assumptions"])
+    assert all(
+        request["messages"][1]["images"] == []
+        for request in requests
+    )
     action_requests = [
         request for request in requests
         if request["messages"][0]["content"] == PDF_CONTROL_ACTIONS_PROMPT
@@ -164,7 +177,10 @@ def test_pdf_repeat_penalty_is_configurable_and_sent_with_requests(monkeypatch):
 
 
 def test_brief_explanation_failure_keeps_extracted_sections(monkeypatch):
+    seen_images = []
+
     def fake_ollama_json(prompt, user_content, images, label, **kwargs):
+        seen_images.append(images)
         if label == "Brief explanation":
             raise ValueError("no content")
         key = {
@@ -178,13 +194,58 @@ def test_brief_explanation_failure_keeps_extracted_sections(monkeypatch):
 
     monkeypatch.setattr(pdf_extraction_service, "ollama_json", fake_ollama_json)
     monkeypatch.setattr(pdf_extraction_service, "extract_pdf_text", lambda _: "PDF text")
-    monkeypatch.setattr(pdf_extraction_service, "render_pdf_pages", lambda _: [])
+    monkeypatch.setattr(pdf_extraction_service, "render_pdf_pages", lambda _: ["page-image"])
+    monkeypatch.setattr(
+        pdf_extraction_service,
+        "model_supports_vision",
+        lambda model_name: True,
+    )
 
     result = pdf_extraction_service.extract_system_from_pdf(b"PDF")
 
     assert result["brief_explanation"].startswith("Narrative summary could not")
     assert result["controllers"][0]["name"] == "Controllers"
     assert "## Control Actions" in result["system_description"]
+    assert all(images == ["page-image"] for images in seen_images)
+
+
+def test_text_only_model_reports_scanned_pdf_as_unsupported(monkeypatch):
+    monkeypatch.setattr(
+        pdf_extraction_service,
+        "model_supports_vision",
+        lambda model_name: False,
+    )
+    monkeypatch.setattr(pdf_extraction_service, "extract_pdf_text", lambda _: "")
+    monkeypatch.setattr(
+        pdf_extraction_service,
+        "render_pdf_pages",
+        lambda _: pytest.fail("Text-only models should not render PDF images."),
+    )
+
+    with pytest.raises(ValueError, match="does not support image input.*no extractable text"):
+        pdf_extraction_service.extract_system_from_pdf(b"PDF")
+
+
+def test_model_supports_vision_reads_ollama_capabilities(monkeypatch):
+    captured = {}
+
+    class ModelResponse:
+        def raise_for_status(self):
+            pass
+
+        def json(self):
+            return {"capabilities": ["completion", "tools", "thinking"]}
+
+    def post(url, **kwargs):
+        captured["url"] = url
+        captured.update(kwargs)
+        return ModelResponse()
+
+    monkeypatch.setattr(pdf_extraction_service.requests, "post", post)
+
+    assert pdf_extraction_service.model_supports_vision("gpt-oss:20b") is False
+    assert captured["url"].endswith("/api/show")
+    assert captured["json"] == {"model": "gpt-oss:20b"}
 
 
 def test_empty_thinking_response_reports_stop_reason_and_retries(monkeypatch, capsys):

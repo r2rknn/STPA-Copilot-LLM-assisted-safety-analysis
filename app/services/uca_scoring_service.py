@@ -8,6 +8,7 @@ import time
 import requests
 from dotenv import load_dotenv
 
+from app.llm_config import get_model_name
 from app.schemas.stpa import UnsafeControlAction
 from app.services.llm_metrics_service import record_llm_call, tracked
 
@@ -25,7 +26,6 @@ OLLAMA_NATIVE_URL = os.getenv(
     "OLLAMA_NATIVE_URL",
     "http://127.0.0.1:11434",
 ).rstrip("/")
-OLLAMA_MODEL = os.getenv("OLLAMA_MODEL", "gemma4:12b")
 MAX_UCAS_TO_SCORE = environment_integer("MAX_UCAS_TO_SCORE", 0)
 
 
@@ -99,7 +99,7 @@ Related hazards: {hazard_text}
     response = requests.post(
         f"{OLLAMA_NATIVE_URL}/api/chat",
         json={
-            "model": OLLAMA_MODEL,
+            "model": get_model_name(),
             "messages": [
                 {
                     "role": "system",

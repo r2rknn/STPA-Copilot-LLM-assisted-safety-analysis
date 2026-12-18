@@ -13,6 +13,7 @@ import requests
 from dotenv import load_dotenv
 from pypdf import PdfReader
 
+from app.llm_config import get_model_name
 from app.prompts.pdf_extraction_prompt import (
     PDF_BRIEF_EXPLANATION_PROMPT,
     PDF_CONTROLLERS_PROMPT,
@@ -28,7 +29,6 @@ load_dotenv()
 OLLAMA_NATIVE_URL = os.getenv(
     "OLLAMA_NATIVE_URL", "http://127.0.0.1:11434"
 ).rstrip("/")
-OLLAMA_MODEL = os.getenv("OLLAMA_MODEL", "gemma4:26b")
 MAX_PDF_PAGES = int(os.getenv("MAX_PDF_PAGES", "15"))
 MAX_TEXT_CHARACTERS = int(os.getenv("MAX_PDF_TEXT_CHARACTERS", "50000"))
 SECTION_OUTPUT_TOKENS = int(os.getenv("MAX_PDF_SECTION_TOKENS", "4096"))
@@ -93,6 +93,28 @@ def parse_json_content(content: str) -> dict:
     return result
 
 
+def model_supports_vision(model_name: str) -> bool | None:
+    """Return whether Ollama reports image-input support for this model."""
+    response = requests.post(
+        f"{OLLAMA_NATIVE_URL}/api/show",
+        json={"model": model_name},
+        timeout=30,
+    )
+    response.raise_for_status()
+    metadata = response.json()
+    if not isinstance(metadata, dict):
+        raise ValueError("Ollama returned invalid model metadata.")
+
+    capabilities = metadata.get("capabilities")
+    if capabilities is None:
+        return None
+    if not isinstance(capabilities, list) or not all(
+        isinstance(capability, str) for capability in capabilities
+    ):
+        raise ValueError("Ollama returned invalid model capability metadata.")
+    return "vision" in capabilities
+
+
 def ollama_json(
     prompt: str,
     user_content: str,
@@ -112,7 +134,7 @@ def ollama_json(
         with requests.post(
             f"{OLLAMA_NATIVE_URL}/api/chat",
             json={
-                "model": OLLAMA_MODEL,
+                "model": get_model_name(),
                 "messages": [
                     {"role": "system", "content": prompt},
                     {"role": "user", "content": user_content, "images": images},
@@ -400,8 +422,16 @@ def extract_system_from_pdf(pdf_bytes: bytes) -> dict:
     """Extract the requested sections in small, independently valid JSON calls."""
     print("Starting PDF extraction...")
 
+    model_name = get_model_name()
+    supports_vision = model_supports_vision(model_name)
     pdf_text = extract_pdf_text(pdf_bytes)
-    images = render_pdf_pages(pdf_bytes)
+    if supports_vision is False and not pdf_text:
+        raise ValueError(
+            f"The configured Ollama model '{model_name}' does not support image "
+            "input, and this PDF has no extractable text. Use a vision-capable "
+            "model or OCR the PDF before uploading."
+        )
+    images = render_pdf_pages(pdf_bytes) if supports_vision is not False else []
     if not pdf_text and not images:
         raise ValueError("No readable text or page images could be extracted.")
 
@@ -438,7 +468,7 @@ def extract_system_from_pdf(pdf_bytes: bytes) -> dict:
         section_input(pdf_text, accepted_structure),
         images,
         "System states",
-        think=True,
+        think=False,
         num_predict=SYSTEM_STATES_OUTPUT_TOKENS,
     )
     states["system_states"] = normalize_state_action_fields(
@@ -499,6 +529,15 @@ def extract_system_from_pdf(pdf_bytes: bytes) -> dict:
             "were extracted directly from the source document."
         )
 
+    assumptions = collect_assumptions(
+        brief, controllers, processes, actions, feedback, states
+    )
+    if supports_vision is False:
+        assumptions.append(
+            f"PDF page images were not analyzed because the configured Ollama "
+            f"model '{model_name}' does not support image input."
+        )
+
     result = {
         "system_name": str(brief.get("system_name") or "").strip(),
         "brief_explanation": explanation,
@@ -507,9 +546,7 @@ def extract_system_from_pdf(pdf_bytes: bytes) -> dict:
         "feedback": list_value(feedback, "feedback"),
         "system_states": list_value(states, "system_states"),
         "controlled_processes": list_value(processes, "controlled_processes"),
-        "assumptions": collect_assumptions(
-            brief, controllers, processes, actions, feedback, states
-        ),
+        "assumptions": assumptions,
     }
     result["system_description"] = build_system_description(result)
     return result

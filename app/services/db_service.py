@@ -61,6 +61,27 @@ def load_report(report_id: str):
         db.close()
 
 
+def list_reports():
+    """Return saved report metadata for the project picker."""
+    db = SessionLocal()
+
+    try:
+        reports = db.query(ReportDB).order_by(
+            ReportDB.project_name,
+            ReportDB.id,
+        ).all()
+        return [
+            {
+                "report_id": report.id,
+                "project_id": report.project_id,
+                "project_name": report.project_name,
+            }
+            for report in reports
+        ]
+    finally:
+        db.close()
+
+
 def update_report(report_id: str, updated_data: dict):
     """
     Update stored report JSON.

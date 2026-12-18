@@ -1,6 +1,7 @@
 import { useMemo, useState } from "react";
 import { getUcaStatusLabel } from "../ucaCandidates";
 import { REVIEW_CHOICES, reviewCounts, reviewLabel, reviewStatus } from "../ucaReview";
+import UcaEditor from "./UcaEditor";
 
 const UCA_TYPES = [
     { value: "Not Provided", label: "Not provided" },
@@ -34,9 +35,9 @@ function priorityClass(priority) {
 }
 
 function statusClass(status) {
-    if (status === "Approved") return "bg-green-100 text-green-700";
-    if (status === "Needs Human Input") return "bg-orange-100 text-orange-800";
-    if (status === "Rejected") return "bg-red-100 text-red-700";
+    if (status === "Approve" || status === "Approved") return "bg-green-100 text-green-700";
+    if (status === "Requires attention" || status === "Needs Human Input") return "bg-orange-100 text-orange-800";
+    if (status === "Decline" || status === "Rejected") return "bg-red-100 text-red-700";
     return "bg-slate-100 text-slate-600";
 }
 
@@ -225,7 +226,13 @@ function UcaDetails({ uca }) {
     );
 }
 
-export default function UcaExplorer({ ucas, onUpdateReview, reviewSaving }) {
+export default function UcaExplorer({
+    ucas,
+    report,
+    onUpdateReview,
+    onUpdateUca,
+    reviewSaving,
+}) {
     const [search, setSearch] = useState("");
     const [filters, setFilters] = useState({
         action: ALL,
@@ -239,6 +246,7 @@ export default function UcaExplorer({ ucas, onUpdateReview, reviewSaving }) {
     const [pendingOnly, setPendingOnly] = useState(false);
     const [visibleCount, setVisibleCount] = useState(PAGE_SIZE);
     const [expanded, setExpanded] = useState(() => new Set());
+    const [editingId, setEditingId] = useState(null);
 
     function setFilter(key, value) {
         setFilters((current) => ({ ...current, [key]: value }));
@@ -429,9 +437,9 @@ export default function UcaExplorer({ ucas, onUpdateReview, reviewSaving }) {
                     </tbody>
                 </table>
                 <div className="mt-2 flex flex-wrap gap-3 text-xs text-slate-500">
-                    <span className="rounded bg-green-100 px-2 py-0.5">Correct and useful</span>
-                    <span className="rounded bg-orange-100 px-2 py-0.5">Correct but requires human input</span>
-                    <span className="rounded bg-red-100 px-2 py-0.5">Incorrect</span>
+                    <span className="rounded bg-green-100 px-2 py-0.5">Approve</span>
+                    <span className="rounded bg-orange-100 px-2 py-0.5">Requires attention</span>
+                    <span className="rounded bg-red-100 px-2 py-0.5">Decline</span>
                     <span className="rounded bg-slate-100 px-2 py-0.5">Pending / other</span>
                     <span className="rounded bg-slate-50 px-2 py-0.5">Gap (– no UCA)</span>
                 </div>
@@ -548,11 +556,34 @@ export default function UcaExplorer({ ucas, onUpdateReview, reviewSaving }) {
                                     <span className={`shrink-0 rounded-full px-2.5 py-0.5 text-xs font-medium ${statusClass(status)}`}>
                                         {reviewLabel(status)}
                                     </span>
+                                    <button
+                                        type="button"
+                                        onClick={(event) => {
+                                            event.stopPropagation();
+                                            setEditingId(id);
+                                            setExpanded((current) => new Set(current).add(id));
+                                        }}
+                                        className="shrink-0 rounded-lg border border-blue-200 px-2.5 py-1 text-xs font-medium text-blue-700 hover:bg-blue-50"
+                                    >
+                                        Edit
+                                    </button>
                                 </div>
                                 {isOpen && (
                                     <div className="cursor-text select-text bg-yellow-50/40 px-4 pb-4 pt-1">
-                                        <UcaDetails uca={uca} />
-                                        <UcaReview uca={uca} onUpdateReview={onUpdateReview} reviewSaving={reviewSaving} />
+                                        {editingId === id ? (
+                                            <UcaEditor
+                                                key={`${report?.project_id}-${uca.id}`}
+                                                uca={uca}
+                                                report={report}
+                                                onSave={(changes) => onUpdateUca(uca.id, changes)}
+                                                onCancel={() => setEditingId(null)}
+                                            />
+                                        ) : (
+                                            <>
+                                                <UcaDetails uca={uca} />
+                                                <UcaReview uca={uca} onUpdateReview={onUpdateReview} reviewSaving={reviewSaving} />
+                                            </>
+                                        )}
                                     </div>
                                 )}
                             </div>
