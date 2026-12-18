@@ -453,6 +453,7 @@ Especially welcome:
 
 ## Authors and acknowledgment
 E.I., Doctoral researcher at University of Oulu.
+A.R., Research assistant at University of Oulu.
 
 **Disclaimer**: I'm by no means an expert in STPA, and I made this tool to help myself to create reports and overcome the initial learning curve.
 
